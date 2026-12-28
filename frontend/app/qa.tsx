@@ -12,6 +12,7 @@ export default function QA() {
   const [q, setQ] = useState('');
   const [posting, setPosting] = useState(false);
   const [posted, setPosted] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -22,11 +23,13 @@ export default function QA() {
 
   const post = async () => {
     if (!q.trim()) return;
-    setPosting(true);
+    setPosting(true); setFailed(false);
     try {
       await api.post('/qa', { question: q.trim() });
       setQ(''); setPosted(true);
       setTimeout(() => setPosted(false), 2500);
+    } catch {
+      setFailed(true);
     } finally { setPosting(false); }
   };
 
@@ -45,6 +48,7 @@ export default function QA() {
         <FlatList
           data={rows}
           keyExtractor={(i) => i.id}
+          keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View style={styles.ask}>
               <Text style={styles.tag}>ASK GURUJI</Text>
@@ -62,6 +66,7 @@ export default function QA() {
                 {posting ? <ActivityIndicator color={colors.onBrand} /> : <Text style={styles.ctaText}>Submit</Text>}
               </Pressable>
               {posted ? <Text style={styles.posted} testID="qa-posted">✓ Sent to Guruji. Answers appear here weekly.</Text> : null}
+              {failed ? <Text style={[styles.posted, { color: colors.error }]} testID="qa-failed">Your question was not sent. Please check your internet and try again.</Text> : null}
               <Text style={styles.sectionHead}>Recent Answers</Text>
             </View>
           }

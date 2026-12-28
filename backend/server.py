@@ -993,8 +993,11 @@ async def quote_today():
 # ------------ Q&A ------------
 @api.get("/qa")
 async def list_qa():
-    rows = await db.qa.find({"answer": {"$ne": None}}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    # Public: never include who asked or which admin answered.
+    fields = {"_id": 0, "id": 1, "question": 1, "answer": 1, "created_at": 1}
+    rows = await db.qa.find({"answer": {"$ne": None}}, fields).sort("created_at", -1).to_list(100)
     for r in rows:
+        r["user_name"] = "A Seeker"
         if isinstance(r.get("created_at"), datetime):
             r["created_at"] = iso(r["created_at"])
     return rows
