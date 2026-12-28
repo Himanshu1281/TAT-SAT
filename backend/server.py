@@ -43,6 +43,10 @@ RAZORPAY_KEY_ID = os.environ.get('RAZORPAY_KEY_ID', '')
 RAZORPAY_KEY_SECRET = os.environ.get('RAZORPAY_KEY_SECRET', '')
 
 ADMIN_EMAILS = {e.strip().lower() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()}
+FIREBASE_PROJECT_ID = os.environ.get('FIREBASE_PROJECT_ID', '')
+FIREBASE_WEB_API_KEY = os.environ.get('FIREBASE_WEB_API_KEY', '')
+FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
+
 EMERGENT_PUSH_KEY = os.environ.get('EMERGENT_PUSH_KEY', 'placeholder')
 EMERGENT_PUSH_BASE_URL = 'https://integrations.emergentagent.com'
 
@@ -282,35 +286,63 @@ async def me(user: dict = Depends(get_current_user)):
     return user
 
 
-class EmergentSessionBody(BaseModel):
-    session_id: str
+class FirebaseLoginBody(BaseModel):
+    id_token: str
 
 
-@api.post("/auth/emergent-session")
-async def emergent_session(body: EmergentSessionBody):
-    """Exchange an Emergent Auth session_id for our app JWT.
+_firebase_jwks: Optional[Any] = None
 
-    Calls Emergent's session-data endpoint to verify and pull the user profile,
-    upserts the user in MongoDB, and returns a JWT the client uses for all
-    subsequent /api requests.
+
+def verify_firebase_token(id_token: str) -> dict:
+    """Return the claims of a Firebase ID token, or raise if it is not valid for our project."""
+    global _firebase_jwks
+    if _firebase_jwks is None:
+        _firebase_jwks = pyjwt.PyJWKClient(FIREBASE_JWKS_URL, timeout=10)
+    key = _firebase_jwks.get_signing_key_from_jwt(id_token).key
+    return pyjwt.decode(
+        id_token,
+        key,
+        algorithms=["RS256"],
+        audience=FIREBASE_PROJECT_ID,
+        issuer=f"https://securetoken.google.com/{FIREBASE_PROJECT_ID}",
+        leeway=30,
+        options={"require": ["exp", "iat", "aud", "iss", "sub"]},
+    )
+
+
+@api.get("/auth/firebase-config")
+async def firebase_config():
+    """Firebase web settings for the admin page. These are public identifiers, not secrets."""
+    if not (FIREBASE_PROJECT_ID and FIREBASE_WEB_API_KEY):
+        raise HTTPException(503, "Google sign-in is not configured")
+    return {
+        "apiKey": FIREBASE_WEB_API_KEY,
+        "authDomain": f"{FIREBASE_PROJECT_ID}.firebaseapp.com",
+        "projectId": FIREBASE_PROJECT_ID,
+    }
+
+
+@api.post("/auth/firebase")
+async def firebase_login(body: FirebaseLoginBody):
+    """Exchange a Firebase ID token (Google sign-in) for our app JWT.
+
+    Upserts the user in MongoDB by email and returns a JWT the client uses for
+    all subsequent /api requests.
     """
-    import httpx
-    if not body.session_id:
-        raise HTTPException(400, "session_id required")
+    if not body.id_token:
+        raise HTTPException(400, "id_token required")
+    if not FIREBASE_PROJECT_ID:
+        raise HTTPException(503, "Google sign-in is not configured")
     try:
-        async with httpx.AsyncClient(timeout=15) as http:
-            r = await http.get(
-                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
-                headers={"X-Session-ID": body.session_id},
-            )
-        if r.status_code != 200:
-            raise HTTPException(401, "Invalid or expired session")
-        data = r.json()
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Emergent Auth error: {e}")
+        data = await _asyncio.to_thread(verify_firebase_token, body.id_token)
+    except pyjwt.PyJWKClientConnectionError as e:
+        logger.error(f"Firebase key fetch failed: {e}")
         raise HTTPException(502, "Auth provider unreachable")
+    except pyjwt.PyJWTError:
+        raise HTTPException(401, "Invalid or expired sign-in")
+    # Accounts are matched by email, so accept only Google sign-ins with a verified email.
+    if (data.get("firebase") or {}).get("sign_in_provider") != "google.com" or not data.get("email_verified"):
+        raise HTTPException(401, "Please sign in with Google")
 
     email = (data.get("email") or "").strip().lower()
     name = data.get("name") or ""

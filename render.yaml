@@ -1,0 +1,32 @@
+# Free manual hosting of the backend on Render. The database is MongoDB Atlas (free).
+# This repo is public: never put secret values here. Entries marked "sync: false"
+# are typed into the Render dashboard instead.
+services:
+  - type: web
+    name: itatsat-api
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: backend
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.0
+      - key: MONGO_URL
+        sync: false
+      - key: DB_NAME
+        value: itatsat
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAILS
+        sync: false
+      # Firebase project settings for Google sign-in (public identifiers).
+      - key: FIREBASE_PROJECT_ID
+        value: i-tat-sat-e690d
+      - key: FIREBASE_WEB_API_KEY
+        sync: false
+      # Must stay false: true returns login codes in the API response.
+      - key: OTP_DEV_MODE
+        value: "false"

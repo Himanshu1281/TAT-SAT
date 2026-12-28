@@ -138,6 +138,6 @@ class TestRegressionSpotCheck:
         r = api_client.get(f"{base_url}/api/diary/dates", headers=auth_headers)
         assert r.status_code == 200, r.text
 
-    def test_emergent_session_contract_still_intact(self, api_client, base_url):
-        r = api_client.post(f"{base_url}/api/auth/emergent-session", json={"session_id": ""})
+    def test_firebase_login_contract_still_intact(self, api_client, base_url):
+        r = api_client.post(f"{base_url}/api/auth/firebase", json={"id_token": ""})
         assert r.status_code == 400

@@ -1,0 +1,17 @@
+# Runtime packages for hosting outside Emergent (see render.yaml).
+# requirements.txt is Emergent's full image list and includes packages that are
+# not on PyPI, so it cannot be installed on other hosts.
+fastapi==0.143.1
+starlette==1.8.0
+uvicorn==0.54.0
+motor==3.7.1
+pymongo==4.18.3
+dnspython==2.9.0
+pydantic==2.14.1
+email-validator==2.3.0
+PyJWT==2.15.1
+cryptography==50.0.2
+python-dotenv==1.2.4
+httpx==0.28.1
+razorpay==2.0.1
+sendgrid==6.12.5

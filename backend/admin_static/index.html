@@ -233,17 +233,6 @@ function showApp() {
 }
 
 async function bootstrap() {
-  // 1) OAuth return: session_id in URL fragment
-  const hash = window.location.hash || '';
-  const sid = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash).get('session_id')
-           || new URL(window.location.href).searchParams.get('session_id');
-  if (sid) {
-    try {
-      const res = await apiFetch('/auth/emergent-session', { method: 'POST', body: JSON.stringify({ session_id: sid }) });
-      TOKEN = res.token; localStorage.setItem(TOKEN_KEY, TOKEN);
-      window.history.replaceState(null, '', window.location.pathname);
-    } catch (e) { return showLogin(e.message); }
-  }
   if (!TOKEN) return showLogin();
   try {
     ME = await apiFetch('/admin/whoami');
@@ -256,9 +245,36 @@ async function bootstrap() {
   }
 }
 
-$('google-signin').onclick = () => {
-  const redirect = window.location.origin + '/api/admin-panel/';
-  window.location.href = 'https://auth.emergentagent.com/?redirect=' + encodeURIComponent(redirect);
+// Loaded up front: browsers block the sign-in popup if it opens after a long wait.
+const FIREBASE_JS = 'https://www.gstatic.com/firebasejs/12.19.0/';
+const firebaseReady = (async () => {
+  const [config, { initializeApp }, fb] = await Promise.all([
+    apiFetch('/auth/firebase-config'),
+    import(FIREBASE_JS + 'firebase-app.js'),
+    import(FIREBASE_JS + 'firebase-auth.js'),
+  ]);
+  const auth = fb.initializeAuth(initializeApp(config), {
+    persistence: fb.inMemoryPersistence,
+    popupRedirectResolver: fb.browserPopupRedirectResolver,
+  });
+  return { auth, fb };
+})();
+firebaseReady.catch(() => {}); // reported when the button is clicked
+
+$('google-signin').onclick = async () => {
+  $('login-err').style.display = 'none';
+  try {
+    const { auth, fb } = await firebaseReady;
+    const provider = new fb.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const { user } = await fb.signInWithPopup(auth, provider);
+    const res = await apiFetch('/auth/firebase', { method: 'POST', body: JSON.stringify({ id_token: await user.getIdToken() }) });
+    TOKEN = res.token; localStorage.setItem(TOKEN_KEY, TOKEN);
+    await bootstrap();
+  } catch (e) {
+    if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+    showLogin(e.message || 'Google sign-in failed.');
+  }
 };
 $('logout-btn').onclick = () => { localStorage.removeItem(TOKEN_KEY); TOKEN = null; showLogin(); };
 

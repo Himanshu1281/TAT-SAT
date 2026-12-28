@@ -107,7 +107,7 @@ See `/app/memory/test_credentials.md` — DEV OTP is returned inline in the `/ap
 
 ## MVP Web Admin Panel
 - Served at `/api/admin-panel/` (FastAPI StaticFiles + inline JS SPA at `/app/backend/admin_static/index.html`).
-- Auth: Same Emergent Google Sign-In flow as the mobile app **plus** email whitelist from `ADMIN_EMAILS` env var.
+- Auth: Same Firebase Google Sign-In as the mobile app **plus** email whitelist from `ADMIN_EMAILS` env var.
 - Sections: Users (search), Q & A (view questions → reply), Message from Guruji (publish + broadcast push).
 - All endpoints protected by `require_admin` dependency.
 
