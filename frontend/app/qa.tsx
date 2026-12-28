@@ -1,105 +1,89 @@
-import { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, FlatList, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Platform, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { api } from '@/src/api/client';
-import { colors, spacing, radius, fonts } from '@/src/theme';
+import { Button, Card, LoadFailed, Notice, Screen, Skeletons, TopBar } from '@/src/components/ui';
+import { useLoad } from '@/src/hooks/use-load';
+import { colors, fonts, radius, spacing, tints } from '@/src/theme';
 
 export default function QA() {
-  const router = useRouter();
-  const [rows, setRows] = useState<any[]>([]);
-  const [q, setQ] = useState('');
-  const [posting, setPosting] = useState(false);
-  const [posted, setPosted] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const { data, failed, refreshing, refresh, reload } = useLoad<any[]>(() => api.get('/qa'));
+  const [question, setQuestion] = useState('');
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try { setRows(await api.get('/qa')); } finally { setLoading(false); }
-  }, []);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const post = async () => {
-    if (!q.trim()) return;
-    setPosting(true); setFailed(false);
+  const send = async () => {
+    setState('sending');
     try {
-      await api.post('/qa', { question: q.trim() });
-      setQ(''); setPosted(true);
-      setTimeout(() => setPosted(false), 2500);
+      await api.post('/qa', { question: question.trim() });
+      setQuestion('');
+      setState('sent');
     } catch {
-      setFailed(true);
-    } finally { setPosting(false); }
+      setState('failed');
+    }
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface }} testID="qa-screen">
-      <SafeAreaView edges={['top']}>
-        <View style={styles.header}>
-          <Pressable testID="qa-back" onPress={() => router.back()} style={styles.iconBtn}>
-            <Ionicons name="chevron-back" size={20} color={colors.onSurface} />
-          </Pressable>
-          <Text style={styles.title}>Q & A</Text>
-          <View style={{ width: 40 }} />
-        </View>
-      </SafeAreaView>
+    <Screen testID="qa-screen">
+      <TopBar title="Ask Guruji" backID="qa-back" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <FlatList
-          data={rows}
-          keyExtractor={(i) => i.id}
+          data={data || []}
+          keyExtractor={(q) => q.id}
           keyboardShouldPersistTaps="handled"
-          ListHeaderComponent={
-            <View style={styles.ask}>
-              <Text style={styles.tag}>ASK GURUJI</Text>
-              <TextInput
-                testID="qa-input"
-                value={q}
-                onChangeText={setQ}
-                placeholder="Ask a question about your spiritual practice…"
-                placeholderTextColor={colors.muted}
-                multiline
-                style={styles.input}
-                textAlignVertical="top"
-              />
-              <Pressable testID="qa-submit" onPress={post} disabled={posting || !q.trim()} style={[styles.cta, (posting || !q.trim()) && { opacity: 0.5 }]}>
-                {posting ? <ActivityIndicator color={colors.onBrand} /> : <Text style={styles.ctaText}>Submit</Text>}
-              </Pressable>
-              {posted ? <Text style={styles.posted} testID="qa-posted">✓ Sent to Guruji. Answers appear here weekly.</Text> : null}
-              {failed ? <Text style={[styles.posted, { color: colors.error }]} testID="qa-failed">Your question was not sent. Please check your internet and try again.</Text> : null}
-              <Text style={styles.sectionHead}>Recent Answers</Text>
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.brand} colors={[colors.brand]} />}
+          ListHeaderComponent={(
+            <View>
+              {state === 'sent' ? (
+                <View style={styles.sent} testID="qa-posted">
+                  <Text style={styles.sentTitle}>Your question is with Guruji 🙏</Text>
+                  <Text style={styles.sentBody}>Answers are shared here, without your name. We’ll notify you if notifications are on.</Text>
+                  <Button title="Ask another" variant="outline" small onPress={() => setState('idle')} testID="qa-again" style={{ marginTop: spacing.md, alignSelf: 'flex-start' }} />
+                </View>
+              ) : (
+                <Card>
+                  <TextInput
+                    testID="qa-input"
+                    value={question}
+                    onChangeText={(t) => { setQuestion(t); if (state === 'failed') setState('idle'); }}
+                    placeholder="What would you like to ask about your practice?"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel="Your question"
+                    multiline
+                    maxLength={1000}
+                    style={styles.input}
+                    textAlignVertical="top"
+                  />
+                  {state === 'failed' ? <Text style={styles.error} testID="qa-failed">Your question was not sent. Please check your internet and try again.</Text> : null}
+                  <Button title="Send question" onPress={send} loading={state === 'sending'} disabled={!question.trim()} testID="qa-submit" />
+                  <Text style={styles.note}>Answered questions are public. Your name is never shown.</Text>
+                </Card>
+              )}
+              <Text style={styles.heading} accessibilityRole="header">Answers from Guruji</Text>
             </View>
-          }
-          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: 40 }}
-          ListEmptyComponent={loading ? <ActivityIndicator color={colors.brand} /> : <Text style={styles.empty}>No answers yet — be the first to ask.</Text>}
+          )}
+          ListEmptyComponent={failed ? <LoadFailed onRetry={reload} /> : !data ? <View style={{ marginHorizontal: -spacing.lg }}><Skeletons count={2} /></View> : <Notice icon="chatbubbles-outline" title="No answers yet" body="Be the first to ask." />}
           renderItem={({ item }) => (
-            <View style={styles.card} testID={`qa-${item.id}`}>
-              <Text style={styles.q}>Q. {item.question}</Text>
-              <Text style={styles.by}>— {item.user_name}</Text>
-              {item.answer ? <View style={styles.answerBox}><Text style={styles.answer}>{item.answer}</Text></View> : null}
-            </View>
+            <Card testID={`qa-${item.id}`}>
+              <Text style={styles.question}>{item.question}</Text>
+              {item.answer ? <View style={styles.answer}><Text style={styles.answerText}>{item.answer}</Text></View> : null}
+            </Card>
           )}
         />
       </KeyboardAvoidingView>
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  iconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, borderWidth: 1, borderColor: colors.border },
-  title: { fontWeight: '700', color: colors.onSurface },
-  ask: { gap: spacing.sm, paddingBottom: spacing.sm },
-  tag: { color: colors.brandSecondary, fontWeight: '700', fontSize: 11, letterSpacing: 2 },
-  input: { minHeight: 100, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, borderRadius: radius.md, padding: spacing.md, fontSize: 15, color: colors.onSurface },
-  cta: { height: 48, backgroundColor: colors.brand, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  ctaText: { color: colors.onBrand, fontWeight: '700' },
-  posted: { color: colors.success, textAlign: 'center', marginTop: 4, fontSize: 13 },
-  sectionHead: { fontFamily: fonts.display, fontSize: 22, fontWeight: '700', color: colors.onSurface, marginTop: spacing.md },
-  card: { padding: spacing.md, backgroundColor: colors.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
-  q: { fontFamily: fonts.display, fontSize: 18, fontWeight: '700', color: colors.onSurface },
-  by: { color: colors.muted, fontSize: 11, marginTop: 2 },
-  answerBox: { marginTop: spacing.sm, padding: spacing.sm, borderLeftWidth: 3, borderLeftColor: colors.brand, backgroundColor: '#FFF6E1', borderRadius: 6 },
-  answer: { color: colors.mutedStrong, lineHeight: 22 },
-  empty: { color: colors.muted, textAlign: 'center', paddingVertical: spacing.xl },
+  input: { minHeight: 96, fontSize: 16, lineHeight: 24, color: colors.onSurface, padding: 0, marginBottom: 12 },
+  error: { color: colors.error, fontSize: 14, lineHeight: 20, marginBottom: 12 },
+  note: { color: colors.muted, fontSize: 13, textAlign: 'center', marginTop: 12 },
+  sent: { padding: 20, borderRadius: radius.lg, backgroundColor: tints.green },
+  sentTitle: { fontSize: 18, fontWeight: '700', color: colors.onSurface },
+  sentBody: { fontSize: 15, lineHeight: 22, color: colors.mutedStrong, marginTop: 4 },
+  heading: { fontFamily: fonts.display, fontSize: 22, fontWeight: '700', color: colors.onSurface, marginTop: spacing.xl },
+  question: { fontSize: 17, lineHeight: 24, fontWeight: '700', color: colors.onSurface },
+  answer: { marginTop: 12, padding: spacing.md, borderRadius: radius.md, backgroundColor: tints.brand },
+  answerText: { fontSize: 16, lineHeight: 25, color: colors.mutedStrong },
 });

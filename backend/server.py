@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 import jwt as pyjwt
 
+from apple import AppleServices, load_apple_key
 from push import FcmSender, load_service_account
 
 ROOT_DIR = Path(__file__).parent
@@ -51,6 +52,7 @@ FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/secureto
 
 # Service account key (JSON) allowed to send Firebase notifications. Secret; push is off without it.
 fcm = FcmSender(load_service_account(os.environ.get('FCM_SERVICE_ACCOUNT_JSON', '')))
+apple = AppleServices(load_apple_key(os.environ))
 
 app = FastAPI(title="Aathman API")
 api = APIRouter(prefix="/api")
@@ -245,9 +247,9 @@ async def verify_otp(body: VerifyOtpBody):
     await db.otps.update_one({"id": doc["id"]}, {"$set": {"used": True}})
 
     user = await db.users.find_one({"identifier": identifier}, {"_id": 0})
-    # Google accounts sign in only via Google; OTP must never open them (OTP is returned in dev mode)
-    if user and user.get("method") == "google":
-        raise HTTPException(403, "This account uses Google sign-in")
+    # Google and Apple accounts sign in only that way; OTP must never open them (OTP is returned in dev mode)
+    if user and user.get("method") in SIGN_IN_PROVIDERS.values():
+        raise HTTPException(403, "This account uses Google or Apple sign-in")
     is_new = False
     if not user:
         is_new = True
@@ -290,7 +292,12 @@ async def me(user: dict = Depends(get_current_user)):
 
 class FirebaseLoginBody(BaseModel):
     id_token: str
+    # Apple gives the name to the app only, and only at the first sign-in
+    name: Optional[str] = Field(default=None, max_length=100)
 
+
+# Firebase sign-in provider -> how we record it on the account
+SIGN_IN_PROVIDERS = {"google.com": "google", "apple.com": "apple"}
 
 _firebase_jwks: Optional[Any] = None
 
@@ -326,7 +333,7 @@ async def firebase_config():
 
 @api.post("/auth/firebase")
 async def firebase_login(body: FirebaseLoginBody):
-    """Exchange a Firebase ID token (Google sign-in) for our app JWT.
+    """Exchange a Firebase ID token (Google or Apple sign-in) for our app JWT.
 
     Upserts the user in MongoDB by email and returns a JWT the client uses for
     all subsequent /api requests.
@@ -342,15 +349,16 @@ async def firebase_login(body: FirebaseLoginBody):
         raise HTTPException(502, "Auth provider unreachable")
     except pyjwt.PyJWTError:
         raise HTTPException(401, "Invalid or expired sign-in")
-    # Accounts are matched by email, so accept only Google sign-ins with a verified email.
-    if (data.get("firebase") or {}).get("sign_in_provider") != "google.com" or not data.get("email_verified"):
-        raise HTTPException(401, "Please sign in with Google")
+    # Accounts are matched by email, so accept only Google and Apple sign-ins with a verified email.
+    method = SIGN_IN_PROVIDERS.get((data.get("firebase") or {}).get("sign_in_provider"))
+    if not method or not data.get("email_verified"):
+        raise HTTPException(401, "Please sign in with Google or Apple")
 
     email = (data.get("email") or "").strip().lower()
-    name = data.get("name") or ""
+    name = (data.get("name") or body.name or "").strip()
     picture = data.get("picture") or None
     if not email:
-        raise HTTPException(400, "Google account did not return an email")
+        raise HTTPException(400, "Your account did not share an email address")
 
     user = await db.users.find_one({"email": email}, {"_id": 0})
     is_new = False
@@ -359,7 +367,8 @@ async def firebase_login(body: FirebaseLoginBody):
         user = {
             "id": new_id(),
             "identifier": email,
-            "method": "google",
+            "method": method,
+            "uses_apple": method == "apple",
             "email": email,
             "phone": None,
             "name": name,
@@ -377,11 +386,14 @@ async def firebase_login(body: FirebaseLoginBody):
         await db.users.insert_one(user)
         user = await db.users.find_one({"id": user["id"]}, {"_id": 0})
     else:
-        # Sync latest google profile bits without overwriting user's chosen name if already set
+        # Sync latest profile bits without overwriting user's chosen name if already set
         updates: dict = {}
-        # Once Google proves ownership of this email, OTP can no longer open the account
-        if user.get("method") != "google":
-            updates["method"] = "google"
+        # Once Google or Apple proves ownership of this email, OTP can no longer open the account
+        if user.get("method") != method:
+            updates["method"] = method
+        # Remembered so that deleting the account also ends Sign in with Apple
+        if method == "apple" and not user.get("uses_apple"):
+            updates["uses_apple"] = True
         if not user.get("name") and name:
             updates["name"] = name
         if picture and picture != user.get("avatar"):
@@ -755,6 +767,20 @@ import asyncio as _asyncio
 _LIVE_LOCK = _asyncio.Lock()
 
 
+def _newest_video(feed: str) -> Optional[tuple]:
+    """(video id, title) of the newest full-length video in a YouTube channel feed, or None."""
+    import re as _re
+    from html import unescape
+    for entry in feed.split("<entry>")[1:]:
+        if "/shorts/" in entry:
+            continue
+        video = _re.search(r"<yt:videoId>([a-zA-Z0-9_-]{11})</yt:videoId>", entry)
+        title = _re.search(r"<title>(.*?)</title>", entry, _re.S)
+        if video:
+            return video.group(1), unescape(title.group(1)) if title else None
+    return None
+
+
 async def _scrape_aathman_live() -> dict:
     import time as _t
     import re as _re
@@ -783,7 +809,10 @@ async def _scrape_aathman_live() -> dict:
                     "Accept-Language": "en-US,en;q=0.9",
                 },
             ) as http:
-                r = await http.get("https://www.youtube.com/@Aathmanawarenesscentre/live")
+                r, feed = await _asyncio.gather(
+                    http.get("https://www.youtube.com/@Aathmanawarenesscentre/live"),
+                    http.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={AATHMAN_YOUTUBE_CHANNEL_ID}"),
+                )
             html = r.text or ""
             # Prefer the canonical URL (most reliable)
             m = _re.search(r'"canonicalUrl":"https://www\.youtube\.com/watch\?v=([a-zA-Z0-9_-]{11})', html)
@@ -808,6 +837,13 @@ async def _scrape_aathman_live() -> dict:
                 t = _re.search(r'<meta name="title" content="([^"]+)"', html)
             if t:
                 result["title"] = t.group(1)
+            # With nobody live, that page shows a stream that was planned but never took place
+            if not result["is_live_now"]:
+                newest = _newest_video(feed.text) if feed.status_code == 200 else None
+                if newest:
+                    result["video_id"], result["title"] = newest
+                elif '"isUpcoming":true' in html:
+                    result["video_id"] = result["title"] = None
             if result["video_id"]:
                 result["thumbnail"] = f"https://i.ytimg.com/vi/{result['video_id']}/hqdefault.jpg"
         except Exception as e:
@@ -819,7 +855,7 @@ async def _scrape_aathman_live() -> dict:
 
 @api.get("/live/aathman-current")
 async def aathman_current():
-    """Best-effort detection of the currently-live (or latest) Aathman stream.
+    """Best-effort detection of the current Aathman live stream, or else the channel's newest video.
 
     Returns {is_live_now, video_id, title, thumbnail, channel_id}. Freshness: 60s.
     Uses lightweight scraping — no YouTube API key, no quota."""
@@ -948,10 +984,19 @@ async def verify_order(body: VerifyPaymentBody, user: dict = Depends(get_current
     return {"ok": verified, "status": "paid" if verified else "failed"}
 
 
+class DeleteAccountBody(BaseModel):
+    apple_code: Optional[str] = Field(default=None, max_length=2048)
+
+
 @api.delete("/account")
-async def delete_account(user: dict = Depends(get_current_user)):
-    """Permanently delete the signed-in user's account and personal data (Google Play requirement)."""
+async def delete_account(body: Optional[DeleteAccountBody] = None, user: dict = Depends(get_current_user)):
+    """Permanently delete the signed-in user's account and personal data (Google Play and App Store requirement)."""
     uid = user["id"]
+    if user.get("uses_apple"):
+        # A problem at Apple must not stop the deletion
+        ended = bool(body and body.apple_code) and await apple.revoke_sign_in(body.apple_code)
+        if not ended:
+            logger.warning("Account deleted without ending Sign in with Apple")
     for coll in (db.diary, db.moods, db.sessions, db.mantras, db.live_attend, db.orders, db.qa, db.push_devices):
         await coll.delete_many({"user_id": uid})
     if user.get("identifier"):
@@ -1216,7 +1261,7 @@ async def admin_publish_guru(body: GuruMessageBody, admin: dict = Depends(requir
     except Exception as e:
         logger.warning(f"Push broadcast failed: {e}")
     doc["published_at"] = iso(doc["published_at"])
-    return {"ok": True, "message": doc, "push_sent_to": sent, "push_enabled": fcm.enabled}
+    return {"ok": True, "message": doc, "push_sent_to": sent, "push_enabled": fcm.enabled or apple.enabled}
 
 
 # --- Push notifications ---
@@ -1239,13 +1284,13 @@ async def register_push(body: RegisterPushBody, user: dict = Depends(get_current
         {"token": body.device_token},
         {"$set": {
             "user_id": user["id"],
-            # iPhones report an Apple token, which Firebase cannot send to directly.
+            # iPhones report an Apple token, which only works with Apple's own service.
             "kind": "fcm_token" if body.platform == "android" else "apns_token",
             "updated_at": now_utc(),
         }},
         upsert=True,
     )
-    return {"status": "registered", "mode": "live" if fcm.enabled else "preview"}
+    return {"status": "registered", "mode": "live" if (fcm if body.platform == "android" else apple).enabled else "preview"}
 
 
 @api.post("/unregister-push")
@@ -1256,17 +1301,24 @@ async def unregister_push(body: PushDeviceBody, user: dict = Depends(get_current
 
 async def send_push(title: str, message: str, action_url: str, user_ids: Optional[list] = None) -> int:
     """Notify the phones of the given users, or everyone if user_ids is None. Returns how many were sent."""
-    query: dict = {"kind": "fcm_token"}
-    if user_ids is not None:
-        query["user_id"] = {"$in": user_ids}
-    tokens = [d["token"] async for d in db.push_devices.find(query, {"token": 1, "_id": 0})]
-    if not fcm.enabled:
-        logger.info(f"[PREVIEW] would push to {len(tokens)} phones: {title}")
-        return 0
-    sent, gone = await fcm.send(tokens, title, message, action_url)
-    if gone:
-        await db.push_devices.delete_many({"token": {"$in": gone}})
-    return sent
+    total = 0
+    for kind, sender in (("fcm_token", fcm), ("apns_token", apple)):
+        query: dict = {"kind": kind}
+        if user_ids is not None:
+            query["user_id"] = {"$in": user_ids}
+        tokens = [d["token"] async for d in db.push_devices.find(query, {"token": 1, "_id": 0})]
+        if not sender.enabled:
+            logger.info(f"[PREVIEW] would push to {len(tokens)} {kind} phones: {title}")
+            continue
+        try:
+            sent, gone = await sender.send(tokens, title, message, action_url)
+        except Exception as e:  # trouble with one service must not stop the other
+            logger.warning(f"Push ({kind}) failed: {type(e).__name__}")
+            continue
+        total += sent
+        if gone:
+            await db.push_devices.delete_many({"token": {"$in": gone}})
+    return total
 
 
 # ------------ Root ------------

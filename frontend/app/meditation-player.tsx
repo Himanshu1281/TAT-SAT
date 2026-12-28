@@ -1,277 +1,237 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { api } from '@/src/api/client';
-import { colors, spacing, radius, fonts } from '@/src/theme';
+import { BeadRing } from '@/src/components/BeadRing';
+import { Button, Chips, IconButton, LoadFailed, TopBar } from '@/src/components/ui';
+import { confirm } from '@/src/confirm';
+import { useLoad } from '@/src/hooks/use-load';
+import { colors, fonts, night, radius, spacing } from '@/src/theme';
 
-const DURATIONS = [10, 30, 60, 120];
-// Bell intervals in seconds
-const BELLS: { label: string; value: number }[] = [
-  { label: 'Off', value: 0 },
-  { label: '5 min', value: 300 },
-  { label: '15 min', value: 900 },
-  { label: '30 min', value: 1800 },
-  { label: '60 min', value: 3600 },
-];
+const TIMES = [5, 10, 15, 20, 30, 45, 60, 120];
+const BELLS = [0, 5, 15, 30, 60].map((min) => ({ key: min * 60, label: min ? `${min} min` : 'Off' }));
+const SILENCE = 'silence';
+const RING = 60;
+const KEEP_AWAKE = 'meditation';
+const COVER = 'https://images.pexels.com/photos/13849283/pexels-photo-13849283.jpeg';
 
-const VOLUMES = [0, 0.25, 0.5, 0.75, 1];
+const clock = (secs: number) => `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
 
 export default function MeditationPlayer() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, track } = useLocalSearchParams<{ id?: string; track?: string }>();
   const router = useRouter();
-  const [med, setMed] = useState<any>(null);
-  const [tracks, setTracks] = useState<any[]>([]);
-  const [trackIdx, setTrackIdx] = useState(0);
-  const [duration, setDuration] = useState(10);
+  const { width, height } = useWindowDimensions();
+  const [minutes, setMinutes] = useState(track ? 30 : 10);
   const [bell, setBell] = useState(300);
-  const [running, setRunning] = useState(false);
+  const [sound, setSound] = useState<string | null>(track || null);
+  const [state, setState] = useState<'ready' | 'running' | 'paused' | 'done'>('ready');
   const [elapsed, setElapsed] = useState(0);
-  const [completed, setCompleted] = useState(false);
-  const [volume, setVolume] = useState(0.6);
-  const [muted, setMuted] = useState(false);
-  const timerRef = useRef<any>(null);
+  const [saved, setSaved] = useState<'saving' | 'yes' | 'no' | null>(null);
+  // The clock is measured, not counted, so it stays right if the phone pauses the app.
+  const startedAt = useRef(0);
+  const before = useRef(0);
+  const bells = useRef(0);
 
-  const currentTrack = tracks[trackIdx];
+  const { data, failed, reload } = useLoad(async () => {
+    const [meditations, tracks] = await Promise.all([api.get('/meditations'), api.get('/music')]);
+    return { med: meditations.find((m: any) => m.id === id) || null, tracks };
+  });
+  const med = data?.med;
+  const tracks: any[] = useMemo(() => data?.tracks || [], [data]);
+  const current = sound === SILENCE ? null : tracks.find((t) => t.id === sound) || tracks[0];
+
+  useEffect(() => {
+    if (!med) return;
+    setMinutes(med.duration_minutes);
+    if (typeof med.bell_default === 'number') setBell(med.bell_default);
+  }, [med]);
+
+  // ---- Sound ----
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
+  const running = state === 'running';
 
-  // Replace source when currentTrack changes
+  useEffect(() => { setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {}); }, []);
   useEffect(() => {
-    if (!currentTrack?.url) return;
-    try { player.replace({ uri: currentTrack.url }); } catch {}
-    if (running) {
-      try { player.play(); } catch {}
-    }
-  }, [currentTrack?.url, currentTrack?.id, player]);
+    try { if (current?.url) player.replace({ uri: current.url }); else player.pause(); } catch {}
+  }, [current?.url, player]);
+  useEffect(() => {
+    try { if (running && current?.url) player.play(); else player.pause(); } catch {}
+  }, [running, current?.url, player]);
+  useEffect(() => {
+    if (!status?.didJustFinish || !running) return;
+    try { player.seekTo(0); player.play(); } catch {}
+  }, [status?.didJustFinish, running, player]);
 
-  // Load meditation + music tracks
-  useEffect(() => {
-    (async () => {
-      try {
-        await setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false });
-      } catch {}
-      const [meds, music] = await Promise.all([api.get('/meditations'), api.get('/music')]);
-      setTracks(music);
-      if (id) {
-        const m = meds.find((r: any) => r.id === id);
-        if (m) {
-          setMed(m);
-          setDuration(m.duration_minutes);
-          if (typeof m.bell_default === 'number') setBell(m.bell_default);
-        }
-      }
-    })();
+  // ---- Clock ----
+  const total = minutes * 60;
+  const shown = Math.min(elapsed, total);
+
+  const save = useCallback(async (secs: number) => {
+    setSaved('saving');
+    try {
+      await api.post('/meditation/complete', { meditation_id: id || 'meditation', duration_minutes: Math.max(1, Math.round(secs / 60)) });
+      setSaved('yes');
+    } catch { setSaved('no'); }
   }, [id]);
 
-  // Loop track when it ends
-  useEffect(() => {
-    if (!status?.didJustFinish) return;
-    try { player.seekTo(0); player.play(); } catch {}
-  }, [status?.didJustFinish, player]);
+  const finish = useCallback((secs: number) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setElapsed(secs);
+    setState('done');
+    save(secs);
+  }, [save]);
 
-  // Volume management
-  useEffect(() => {
-    try { player.volume = muted ? 0 : volume; } catch {}
-  }, [player, volume, muted, currentTrack?.id]);
-
-  // Timer
   useEffect(() => {
     if (!running) return;
-    timerRef.current = setInterval(() => {
-      setElapsed(e => {
-        const next = e + 1;
-        if (bell > 0 && next > 0 && next % bell === 0 && next < duration * 60) {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        }
-        if (next >= duration * 60) {
-          clearInterval(timerRef.current);
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          setRunning(false);
-          setCompleted(true);
-          try { player.pause(); } catch {}
-          finish(next);
-        }
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(timerRef.current);
-  }, [running, bell, duration, player]);
+    const tick = () => {
+      const now = before.current + Math.floor((Date.now() - startedAt.current) / 1000);
+      if (now >= total) { finish(total); return; }
+      const rung = bell ? Math.floor(now / bell) : 0;
+      if (rung > bells.current) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      bells.current = rung;
+      setElapsed(now);
+    };
+    const timer = setInterval(tick, 500);
+    activateKeepAwakeAsync(KEEP_AWAKE).catch(() => {});
+    return () => { clearInterval(timer); deactivateKeepAwake(KEEP_AWAKE).catch(() => {}); };
+  }, [running, total, bell, finish]);
 
-  const finish = async (secs: number) => {
-    try {
-      await api.post('/meditation/complete', {
-        meditation_id: id || 'meditation',
-        duration_minutes: Math.max(1, Math.round(secs / 60)),
-      });
-    } catch {}
-  };
-
-  const toggle = useCallback(() => {
+  const start = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    if (running) {
-      try { player.pause(); } catch {}
-      setRunning(false);
-    } else {
-      try { player.play(); } catch {}
-      setRunning(true);
-    }
-  }, [running, player]);
-
+    startedAt.current = Date.now();
+    setState('running');
+  };
+  const pause = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    before.current += Math.floor((Date.now() - startedAt.current) / 1000);
+    setState('paused');
+  };
   const reset = () => {
-    setRunning(false);
+    before.current = 0;
+    bells.current = 0;
     setElapsed(0);
-    setCompleted(false);
-    try { player.pause(); player.seekTo(0); } catch {}
+    setSaved(null);
+    setState('ready');
   };
 
-  const nextTrack = () => {
-    if (!tracks.length) return;
-    setTrackIdx(i => (i + 1) % tracks.length);
-    if (running) setTimeout(() => { try { player.play(); } catch {} }, 200);
+  const leave = () => (router.canGoBack() ? router.back() : router.replace('/(tabs)'));
+  const close = async () => {
+    const underway = state === 'running' || state === 'paused';
+    if (!underway || elapsed < 60) { leave(); return; }
+    if (running) pause();
+    if (await confirm('Leave this session?', 'Tap “Finish” instead to keep the minutes you have practised.', 'Leave')) leave();
   };
 
-  const prevTrack = () => {
-    if (!tracks.length) return;
-    setTrackIdx(i => (i - 1 + tracks.length) % tracks.length);
-    if (running) setTimeout(() => { try { player.play(); } catch {} }, 200);
-  };
-
-  const cycleVolume = () => {
-    const nextV = VOLUMES[(VOLUMES.indexOf(volume) + 1) % VOLUMES.length];
-    setVolume(nextV);
-    if (muted) setMuted(false);
-  };
-
-  const remain = duration * 60 - elapsed;
-  const mm = Math.floor(remain / 60).toString().padStart(2, '0');
-  const ss = (remain % 60).toString().padStart(2, '0');
-  const percent = Math.min(100, (elapsed / (duration * 60)) * 100);
-
-  const cover = med?.cover || currentTrack?.cover || 'https://images.pexels.com/photos/13849283/pexels-photo-13849283.jpeg';
+  const times = useMemo(() => [...new Set([...TIMES, minutes])].sort((a, b) => a - b).map((m) => ({ key: m, label: `${m} min` })), [minutes]);
+  const sounds = [{ key: SILENCE, label: 'Silence' }, ...tracks.map((t) => ({ key: t.id as string, label: t.title as string }))];
+  const ring = Math.min(width - 72, height * 0.38, 320);
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#101828' }} testID="meditation-player">
-      <Image source={{ uri: cover }} style={StyleSheet.absoluteFill as any} contentFit="cover" />
-      <LinearGradient colors={['rgba(16,24,40,0.5)', 'rgba(16,24,40,0.96)']} style={StyleSheet.absoluteFill as any} />
+    <View style={{ flex: 1, backgroundColor: colors.surfaceInverse }} testID="meditation-player">
+      <StatusBar style="light" />
+      <Image source={{ uri: med?.cover || current?.cover || COVER }} style={StyleSheet.absoluteFill} contentFit="cover" transition={300} />
+      <LinearGradient colors={['rgba(16,24,40,0.72)', 'rgba(16,24,40,0.96)']} style={StyleSheet.absoluteFill} />
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-        <View style={styles.header}>
-          <Pressable testID="close-player" onPress={() => router.back()} style={styles.iconBtn}>
-            <Ionicons name="chevron-down" size={22} color="#fff" />
-          </Pressable>
-          <Text style={styles.headerTitle}>{med?.title || 'Meditation'}</Text>
-          <View style={{ width: 40 }} />
-        </View>
+        <TopBar title={med?.title || 'Meditation timer'} dark backIcon="chevron-down" backID="close-player" onBack={close} />
 
-        <View style={styles.timerWrap}>
-          <View style={styles.progressBar}>
-            <View style={[styles.progressFill, { width: `${percent}%` }]} />
+        {failed ? <LoadFailed onRetry={reload} dark /> : state === 'done' ? (
+          <View style={styles.done} testID="session-done">
+            <View style={styles.doneIcon}><Ionicons name="checkmark" size={44} color={colors.onBrand} /></View>
+            <Text style={styles.doneTitle}>May peace be with you</Text>
+            <Text style={styles.doneBody}>You practised for {Math.max(1, Math.round(elapsed / 60))} min.</Text>
+            {saved === 'no' ? (
+              <>
+                <Text style={[styles.doneBody, { color: colors.brand }]}>This session is not saved yet.</Text>
+                <Button title="Save again" onPress={() => save(elapsed)} testID="save-again" style={styles.doneBtn} />
+              </>
+            ) : <Button title="Done" onPress={leave} loading={saved === 'saving'} testID="done-btn" style={styles.doneBtn} />}
+            <Button title="Practise again" variant="outline" onPress={reset} testID="again-btn" style={[styles.doneBtn, { marginTop: 12 }]} />
           </View>
-          <Text style={styles.timer}>{mm}:{ss}</Text>
-          <Text style={styles.subtle}>Bell {bell === 0 ? 'off' : `every ${bell / 60} min`}</Text>
-        </View>
+        ) : (
+          <>
+            <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingVertical: spacing.md }} showsVerticalScrollIndicator={false}>
+              <View style={{ alignItems: 'center' }}>
+                <BeadRing diameter={ring} count={RING} lit={Math.floor((shown / total) * RING)}>
+                  <View style={styles.center}>
+                    <Text style={styles.clock} adjustsFontSizeToFit numberOfLines={1} allowFontScaling={false} testID="clock">{clock(total - shown)}</Text>
+                    <Text style={styles.soft}>{state === 'ready' ? 'Ready when you are' : state === 'paused' ? 'Paused' : 'Breathe'}</Text>
+                  </View>
+                </BeadRing>
+              </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }} showsVerticalScrollIndicator={false}>
-          {/* Music */}
-          <View style={styles.musicCard} testID="music-card">
-            <View style={styles.musicHead}>
-              <Ionicons name="musical-notes" size={16} color={colors.brand} />
-              <Text style={styles.musicLabel}>{currentTrack?.title || 'Music'}</Text>
-            </View>
-            <View style={styles.musicControls}>
-              <Pressable testID="music-prev" onPress={prevTrack} style={styles.musicBtn}>
-                <Ionicons name="play-skip-back" size={18} color="#fff" />
-              </Pressable>
-              <Pressable testID="music-toggle" onPress={toggle} style={styles.musicPlay}>
-                <Ionicons name={running ? 'pause' : 'play'} size={20} color={colors.onBrand} />
-              </Pressable>
-              <Pressable testID="music-next" onPress={nextTrack} style={styles.musicBtn}>
-                <Ionicons name="play-skip-forward" size={18} color="#fff" />
-              </Pressable>
-              <View style={{ flex: 1 }} />
-              <Pressable testID="music-mute" onPress={() => setMuted(m => !m)} style={styles.musicBtn}>
-                <Ionicons name={muted ? 'volume-mute' : 'volume-medium'} size={18} color="#fff" />
-              </Pressable>
-              <Pressable testID="music-vol" onPress={cycleVolume} style={styles.volPill}>
-                <Text style={styles.volText}>{Math.round(volume * 100)}%</Text>
-              </Pressable>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, marginTop: spacing.sm }}>
-              {tracks.map((t, i) => (
-                <Pressable key={t.id} testID={`track-${i}`} onPress={() => setTrackIdx(i)} style={[styles.trackChip, { flexShrink: 0 }, trackIdx === i && styles.trackChipActive]}>
-                  <Text style={[styles.trackChipText, trackIdx === i && styles.trackChipTextActive]}>{t.title}</Text>
-                </Pressable>
-              ))}
+              {state === 'ready' ? (
+                <View style={{ marginTop: spacing.lg, gap: 20 }}>
+                  <Setting label="Time"><Chips dark options={times} value={minutes} onChange={setMinutes} testPrefix="dur" /></Setting>
+                  <Setting label="Sound"><Chips dark options={sounds} value={current ? current.id : SILENCE} onChange={setSound} testPrefix="track" /></Setting>
+                  <Setting label="Gentle vibration every"><Chips dark options={BELLS.filter((b) => b.key < total)} value={bell < total ? bell : 0} onChange={setBell} testPrefix="bell" /></Setting>
+                </View>
+              ) : (
+                <View style={styles.summary}>
+                  <Ionicons name={current ? 'musical-notes' : 'volume-mute'} size={16} color={colors.brand} />
+                  <Text style={styles.summaryText} numberOfLines={1}>{current?.title || 'Silence'}</Text>
+                </View>
+              )}
             </ScrollView>
-          </View>
 
-          <Text style={styles.label}>Duration</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-            {DURATIONS.map(d => (
-              <Pressable key={d} testID={`dur-${d}`} onPress={() => !running && setDuration(d)} style={[styles.pill, { flexShrink: 0 }, duration === d && styles.pillActive]}>
-                <Text style={[styles.pillText, duration === d && styles.pillTextActive]}>{d} min</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-
-          <Text style={styles.label}>Bell Interval</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-            {BELLS.map(b => (
-              <Pressable key={b.value} testID={`bell-${b.value}`} onPress={() => !running && setBell(b.value)} style={[styles.pill, { flexShrink: 0 }, bell === b.value && styles.pillActive]}>
-                <Text style={[styles.pillText, bell === b.value && styles.pillTextActive]}>{b.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </ScrollView>
-
-        <View style={styles.controls}>
-          <Pressable testID="reset-btn" onPress={reset} style={styles.smallBtn}>
-            <Ionicons name="refresh" size={20} color="#fff" />
-          </Pressable>
-          <Pressable testID="play-btn" onPress={toggle} style={styles.playBtn}>
-            <Ionicons name={running ? 'pause' : 'play'} size={28} color={colors.onBrand} />
-          </Pressable>
-          <View style={styles.smallBtn} />
-        </View>
-        {completed ? <Text style={styles.doneTxt} testID="session-done">🙏 Session complete. May peace be with you.</Text> : null}
+            <View style={styles.controls}>
+              <View style={styles.side}>
+                {state === 'paused' ? <><IconButton icon="refresh" label="Start over" dark onPress={reset} testID="reset-btn" /><Text style={styles.sideText}>Start over</Text></> : null}
+              </View>
+              <PlayButton running={running} onPress={running ? pause : start} />
+              <View style={styles.side}>
+                {state === 'paused' && elapsed >= 60 ? <><IconButton icon="checkmark" label="Finish" dark onPress={() => finish(elapsed)} testID="finish-btn" /><Text style={styles.sideText}>Finish</Text></> : null}
+              </View>
+            </View>
+          </>
+        )}
       </SafeAreaView>
     </View>
   );
 }
 
+function Setting({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <View>
+      <Text style={styles.label}>{label}</Text>
+      {children}
+    </View>
+  );
+}
+
+function PlayButton({ running, onPress }: { running: boolean; onPress: () => void }) {
+  return (
+    <Button
+      title={running ? 'Pause' : 'Begin'}
+      icon={running ? 'pause' : 'play'}
+      onPress={onPress}
+      testID="play-btn"
+      style={{ minWidth: 150, minHeight: 60 }}
+    />
+  );
+}
+
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
-  headerTitle: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  timerWrap: { alignItems: 'center', marginTop: spacing.lg },
-  progressBar: { width: '80%', height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
-  progressFill: { height: '100%', backgroundColor: colors.brand },
-  timer: { fontFamily: fonts.display, fontSize: 64, fontWeight: '300', color: '#fff', marginTop: spacing.md },
-  subtle: { color: 'rgba(255,255,255,0.6)', fontSize: 12, marginTop: 2 },
-  label: { color: 'rgba(255,255,255,0.85)', fontWeight: '700', fontSize: 12, letterSpacing: 1, textTransform: 'uppercase' },
-  pill: { paddingHorizontal: 16, height: 40, borderRadius: radius.pill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)', alignItems: 'center', justifyContent: 'center' },
-  pillActive: { backgroundColor: colors.brand, borderColor: colors.brand },
-  pillText: { color: '#fff', fontWeight: '600', fontSize: 13 },
-  pillTextActive: { color: colors.onBrand },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingBottom: spacing.lg },
-  smallBtn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
-  playBtn: { width: 80, height: 80, borderRadius: 40, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
-  doneTxt: { color: colors.brand, textAlign: 'center', marginBottom: spacing.md, fontWeight: '600' },
-  musicCard: { padding: spacing.md, borderRadius: radius.lg, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  musicHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  musicLabel: { color: '#fff', fontWeight: '700', fontSize: 14, flex: 1 },
-  musicControls: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: spacing.sm },
-  musicBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
-  musicPlay: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand },
-  volPill: { paddingHorizontal: 10, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
-  volText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  trackChip: { paddingHorizontal: 12, height: 30, borderRadius: radius.pill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' },
-  trackChipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
-  trackChipText: { color: '#fff', fontSize: 11 },
-  trackChipTextActive: { color: colors.onBrand, fontWeight: '700' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  clock: { fontFamily: fonts.display, fontSize: 60, fontWeight: '300', color: night.text, fontVariant: ['tabular-nums'] },
+  soft: { color: night.textSoft, fontSize: 15, marginTop: 4 },
+  label: { color: night.textSoft, fontWeight: '600', fontSize: 14, marginBottom: 10, paddingHorizontal: spacing.lg },
+  summary: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: spacing.sm, marginTop: spacing.lg, paddingHorizontal: spacing.md, minHeight: 40, borderRadius: radius.pill, backgroundColor: night.card },
+  summaryText: { color: night.text, fontSize: 15, fontWeight: '600' },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingTop: spacing.sm, paddingBottom: spacing.lg, minHeight: 100 },
+  side: { width: 90, alignItems: 'center' },
+  sideText: { color: night.textSoft, fontSize: 13, marginTop: 4 },
+  done: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl },
+  doneIcon: { width: 88, height: 88, borderRadius: 44, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
+  doneTitle: { fontFamily: fonts.display, fontSize: 28, fontWeight: '700', color: night.text, textAlign: 'center', marginTop: spacing.lg },
+  doneBody: { fontSize: 16, color: night.textSoft, marginTop: spacing.sm, textAlign: 'center' },
+  doneBtn: { marginTop: spacing.lg, alignSelf: 'stretch' },
 });

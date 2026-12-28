@@ -1,90 +1,69 @@
-import { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, FlatList, ActivityIndicator } from 'react-native';
-import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useState } from 'react';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
-import { colors, spacing, radius, fonts } from '@/src/theme';
+import { Chips, LoadFailed, Notice, PageHeader, PhotoCard, Screen, Skeletons } from '@/src/components/ui';
+import { useLoad } from '@/src/hooks/use-load';
+import { colors, radius, spacing } from '@/src/theme';
 
-const CATS = ['All', 'Sleep', 'Peace', 'Focus'];
+const CATEGORIES = [
+  { key: 'All', label: 'All' },
+  { key: 'Focus', label: 'Focus' },
+  { key: 'Peace', label: 'Peace' },
+  { key: 'Sleep', label: 'Sleep' },
+];
 
 export default function MeditationTab() {
   const router = useRouter();
-  const [cat, setCat] = useState('All');
-  const [items, setItems] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async (c: string) => {
-    setLoading(true);
-    try {
-      const q = c === 'All' ? '' : `?category=${c.toLowerCase()}`;
-      const rows = await api.get('/meditations' + q);
-      setItems(rows);
-    } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { load(cat); }, [cat, load]);
+  const [category, setCategory] = useState('All');
+  const { data, failed, refreshing, refresh, reload } = useLoad<any[]>(() => api.get('/meditations'));
+  const rows = (data || []).filter((m) => category === 'All' || m.category === category.toLowerCase());
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface }} testID="meditation-screen">
-      <SafeAreaView edges={['top']}>
-        <View style={styles.header}>
-          <Text style={styles.h1}>Meditation</Text>
-          <Pressable testID="open-timer" onPress={() => router.push('/meditation-player')} style={styles.hIcon}>
-            <Ionicons name="timer-outline" size={20} color={colors.onSurface} />
-          </Pressable>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          {CATS.map(c => (
-            <Pressable key={c} testID={`cat-${c}`} onPress={() => setCat(c)} style={[styles.chip, { flexShrink: 0 }, cat === c && styles.chipActive]}>
-              <Text style={[styles.chipText, cat === c && styles.chipTextActive]}>{c}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </SafeAreaView>
-
-      {loading ? (
-        <View style={{ paddingTop: 40 }}><ActivityIndicator color={colors.brand} /></View>
-      ) : (
+    <Screen testID="meditation-screen">
+      <PageHeader title="Meditate" />
+      <Chips options={CATEGORIES} value={category} onChange={setCategory} testPrefix="cat" />
+      {failed ? <LoadFailed onRetry={reload} /> : !data ? <Skeletons count={3} height={180} /> : (
         <FlatList
-          data={items}
-          keyExtractor={(i) => i.id}
+          data={rows}
+          keyExtractor={(m) => m.id}
           numColumns={2}
-          columnWrapperStyle={{ gap: spacing.md, paddingHorizontal: spacing.lg }}
-          contentContainerStyle={{ gap: spacing.md, paddingBottom: 40, paddingTop: spacing.sm }}
-          renderItem={({ item }) => (
-            <Pressable testID={`med-${item.id}`} style={styles.card} onPress={() => router.push({ pathname: '/meditation-player', params: { id: item.id } })}>
-              <Image source={{ uri: item.cover }} style={StyleSheet.absoluteFill as any} contentFit="cover" />
-              <LinearGradient colors={['transparent', 'rgba(16,24,40,0.85)']} style={StyleSheet.absoluteFill as any} />
-              <View style={styles.cardBody}>
-                <Text numberOfLines={2} style={styles.cardTitle}>{item.title}</Text>
-                <View style={styles.rowMeta}>
-                  <Ionicons name="time-outline" size={12} color="#fff" />
-                  <Text style={styles.meta}>{item.duration_minutes} min</Text>
-                </View>
+          showsVerticalScrollIndicator={false}
+          columnWrapperStyle={{ gap: spacing.md }}
+          contentContainerStyle={{ gap: spacing.md, padding: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxl }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.brand} colors={[colors.brand]} />}
+          ListHeaderComponent={(
+            <Pressable testID="open-timer" onPress={() => router.push('/meditation-player')} accessibilityRole="button" style={({ pressed }) => [styles.timer, pressed && { opacity: 0.85 }]}>
+              <View style={styles.timerIcon}><Ionicons name="timer-outline" size={24} color={colors.onBrand} /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.timerTitle}>Meditation timer</Text>
+                <Text style={styles.timerHint}>Choose your own time, sound and bell</Text>
               </View>
+              <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.7)" />
             </Pressable>
+          )}
+          ListEmptyComponent={<Notice icon="leaf-outline" title="Nothing here yet" body="Try another category." />}
+          renderItem={({ item }) => (
+            <PhotoCard
+              testID={`med-${item.id}`}
+              cover={item.cover}
+              title={item.title}
+              minutes={item.duration_minutes}
+              onPress={() => router.push({ pathname: '/meditation-player', params: { id: item.id } })}
+              // Half width even when a row has only one card
+              style={{ flex: 1, maxWidth: '48%', height: 190 }}
+            />
           )}
         />
       )}
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
-  h1: { fontFamily: fonts.display, fontSize: 30, fontWeight: '700', color: colors.onSurface },
-  hIcon: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  chipRow: { paddingHorizontal: spacing.lg, gap: spacing.sm, paddingBottom: spacing.sm },
-  chip: { height: 36, paddingHorizontal: 16, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
-  chipActive: { backgroundColor: colors.onSurface, borderColor: colors.onSurface },
-  chipText: { color: colors.onSurface, fontWeight: '600', fontSize: 13 },
-  chipTextActive: { color: '#fff' },
-  card: { flex: 1, height: 220, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#000' },
-  cardBody: { flex: 1, justifyContent: 'flex-end', padding: spacing.md },
-  cardTitle: { color: '#fff', fontSize: 15, fontWeight: '700' },
-  rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
-  meta: { color: '#fff', fontSize: 12 },
+  timer: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceInverse },
+  timerIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
+  timerTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  timerHint: { color: 'rgba(255,255,255,0.75)', fontSize: 14, marginTop: 2 },
 });

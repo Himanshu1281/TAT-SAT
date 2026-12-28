@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, Alert, Platform, Linking } from 'react-native';
-import { Image } from 'expo-image';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useState } from 'react';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
 import { useAuth } from '@/src/context/AuthContext';
-import { colors, spacing, radius, fonts } from '@/src/theme';
+import { Card, IconButton, ListRow, PageHeader, Screen, SectionTitle } from '@/src/components/ui';
+import { confirm } from '@/src/confirm';
+import { colors, fonts, radius, spacing, tints } from '@/src/theme';
+
+const PRIVACY_URL = 'https://itatsat.com/#privacy';
 
 export default function ProfileTab() {
-  const { user, logout } = useAuth();
+  const { user, logout, deleteMyAccount } = useAuth();
   const router = useRouter();
   const [stats, setStats] = useState<any>({ total_sessions: 0, total_minutes: 0, mantra_count: 0, streak: 0 });
 
@@ -25,124 +27,93 @@ export default function ProfileTab() {
     router.replace('/(auth)/login');
   };
 
-  const deleteAccount = () => {
-    const doDelete = async () => {
-      try {
-        await api.del('/account');
-        await signOut();
-      } catch (e: any) {
-        const msg = e?.message || 'Could not delete account. Please try again.';
-        if (Platform.OS === 'web') window.alert(msg); else Alert.alert('Error', msg);
-      }
-    };
-    const title = 'Delete account?';
-    const body = 'This permanently deletes your account, profile, journal, mood check-ins, practice history, questions and orders. This cannot be undone.';
-    if (Platform.OS === 'web') {
-      if (window.confirm(`${title}
-
-${body}`)) doDelete();
-      return;
+  const deleteAccount = async () => {
+    const sure = await confirm(
+      'Delete account?',
+      'This permanently deletes your account, profile, diary, mood check-ins, practice history, questions and orders. This cannot be undone.',
+      'Delete',
+    );
+    if (!sure) return;
+    try {
+      if (await deleteMyAccount()) router.replace('/(auth)/login');
+    } catch (e: any) {
+      const message = e?.message || 'Please check your internet and try again.';
+      if (Platform.OS === 'web') window.alert(message); else Alert.alert('Your account was not deleted', message);
     }
-    Alert.alert(title, body, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: doDelete },
-    ]);
   };
 
-  const initials = (user?.name || 'A').split(' ').map(s => s[0]).slice(0, 2).join('').toUpperCase();
+  const name = user?.name || 'Seeker';
+  const initials = name.split(' ').filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface }} testID="profile-screen">
-      <SafeAreaView edges={['top']}>
-        <View style={styles.header}>
-          <Text style={styles.h1}>Profile</Text>
-        </View>
-      </SafeAreaView>
-      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-        <View style={styles.card}>
-          <View style={styles.avatar}><Text style={styles.avatarText}>{initials}</Text></View>
+    <Screen testID="profile-screen">
+      <PageHeader title="Profile" right={<IconButton icon="pencil" label="Edit profile" onPress={() => router.push('/(auth)/profile-setup')} testID="edit-profile" />} />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing.xxl }}>
+        <View style={styles.person}>
+          <View style={styles.avatar}><Text style={styles.avatarText} allowFontScaling={false}>{initials || 'S'}</Text></View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>{user?.name || 'Seeker'}</Text>
-            <Text style={styles.identifier}>{user?.identifier}</Text>
-            {user?.state ? <Text style={styles.hint}>{user.state} · {user.nationality || 'India'}</Text> : null}
+            <Text style={styles.name} numberOfLines={2}>{name}</Text>
+            <Text style={styles.detail} numberOfLines={1}>{user?.identifier}</Text>
+            {user?.state ? <Text style={styles.detail}>{user.state}, {user.nationality || 'India'}</Text> : null}
           </View>
-          <Pressable testID="edit-profile" style={styles.editBtn} onPress={() => router.push('/(auth)/profile-setup')}>
-            <Ionicons name="pencil" size={16} color={colors.onSurface} />
-          </Pressable>
         </View>
 
-        {/* Stats */}
-        <View style={styles.statsGrid}>
-          <StatBox icon="time" label="Minutes" value={String(stats.total_minutes)} tint="#FFF6E1" testID="stat-minutes" />
-          <StatBox icon="leaf" label="Sessions" value={String(stats.total_sessions)} tint="#D9F5E9" testID="stat-sessions" />
-          <StatBox icon="flame" label="Streak" value={`${stats.streak}d`} tint="#FEE4E2" testID="stat-streak" />
-          <StatBox icon="hand-left" label="Mantras" value={String(stats.mantra_count)} tint="#EEE9FF" testID="stat-mantras" />
-        </View>
-
-        {/* Navigation */}
-        <View style={styles.menu}>
-          <MenuItem icon="stats-chart-outline" label="My Stats & Rank" onPress={() => router.push('/stats')} testID="menu-stats" />
-          <MenuItem icon="sparkles-outline" label="Aathman Awareness Centre" onPress={() => router.push('/community')} testID="menu-community" />
-          <MenuItem icon="hand-left-outline" label="Mantra Jaap" onPress={() => router.push('/mantra')} testID="menu-mantra" />
-          <MenuItem icon="moon-outline" label="Sleep" onPress={() => router.push('/sleep')} testID="menu-sleep" />
-          <MenuItem icon="book-outline" label="Books & Magazines" onPress={() => router.push('/books')} testID="menu-books" />
-          <MenuItem icon="chatbubble-ellipses-outline" label="Q & A" onPress={() => router.push('/qa')} testID="menu-qa" />
-          <MenuItem icon="sparkles-outline" label="Message from Guruji" onPress={() => router.push('/guru-messages')} testID="menu-guru" />
-          <MenuItem icon="shield-checkmark-outline" label="Privacy Policy" onPress={() => Linking.openURL('https://itatsat.com/#privacy')} testID="menu-privacy" />
-        </View>
-
-        <Pressable testID="logout-btn" onPress={signOut} style={styles.logoutBtn}>
-          <Ionicons name="log-out-outline" size={18} color={colors.error} />
-          <Text style={styles.logoutText}>Sign out</Text>
+        <Pressable testID="menu-stats" onPress={() => router.push('/stats')} accessibilityRole="button" style={({ pressed }) => [styles.stats, pressed && { opacity: 0.85 }]}>
+          <View style={styles.grid}>
+            <Stat icon="flame" label="Day streak" value={stats.streak} tint={tints.rose} testID="stat-streak" />
+            <Stat icon="time" label="Minutes" value={stats.total_minutes} tint={tints.brand} testID="stat-minutes" />
+          </View>
+          <View style={styles.grid}>
+            <Stat icon="leaf" label="Sessions" value={stats.total_sessions} tint={tints.green} testID="stat-sessions" />
+            <Stat icon="hand-left" label="Chants" value={stats.mantra_count} tint={tints.violet} testID="stat-mantras" />
+          </View>
+          <View style={styles.more}>
+            <Text style={styles.moreText}>See my progress and rank</Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.brandSecondary} />
+          </View>
         </Pressable>
 
-        <Pressable testID="delete-account-btn" onPress={deleteAccount} style={styles.deleteBtn}>
-          <Text style={styles.deleteText}>Delete account</Text>
-        </Pressable>
+        <SectionTitle title="Guidance" />
+        <Card style={styles.menu}>
+          <ListRow icon="mail-open-outline" tint={tints.brand} label="Messages from Guruji" onPress={() => router.push('/guru-messages')} testID="menu-guru" />
+          <ListRow icon="chatbubble-ellipses-outline" tint={tints.violet} label="Ask Guruji" onPress={() => router.push('/qa')} testID="menu-qa" />
+          <ListRow icon="library-outline" tint={tints.green} label="Books & Magazines" onPress={() => router.push('/books')} testID="menu-books" />
+          <ListRow icon="sparkles-outline" tint={tints.rose} label="Aathman Awareness Centre" onPress={() => router.push('/community')} testID="menu-community" last />
+        </Card>
+
+        <SectionTitle title="Account" />
+        <Card style={styles.menu}>
+          <ListRow icon="shield-checkmark-outline" tint={tints.grey} label="Privacy policy" onPress={() => Linking.openURL(PRIVACY_URL)} testID="menu-privacy" external />
+          <ListRow icon="log-out-outline" tint={tints.grey} label="Sign out" onPress={signOut} testID="logout-btn" />
+          <ListRow icon="trash-outline" tint={tints.rose} tone={colors.error} label="Delete account" hint="Removes your account and all your data" onPress={deleteAccount} testID="delete-account-btn" last />
+        </Card>
       </ScrollView>
-    </View>
+    </Screen>
   );
 }
 
-function StatBox({ icon, label, value, tint, testID }: { icon: any; label: string; value: string; tint: string; testID: string }) {
+function Stat({ icon, label, value, tint, testID }: { icon: any; label: string; value: number; tint: string; testID: string }) {
   return (
-    <View testID={testID} style={[styles.statBox, { backgroundColor: tint }]}>
+    <View testID={testID} style={[styles.stat, { backgroundColor: tint }]}>
       <Ionicons name={icon} size={18} color={colors.onSurface} />
-      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
     </View>
   );
 }
 
-function MenuItem({ icon, label, onPress, testID, danger }: { icon: any; label: string; onPress: () => void; testID: string; danger?: boolean }) {
-  return (
-    <Pressable testID={testID} onPress={onPress} style={styles.menuItem}>
-      <Ionicons name={icon} size={20} color={danger ? colors.error : colors.onSurface} />
-      <Text style={[styles.menuText, danger && { color: colors.error }]}>{label}</Text>
-      <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  header: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
-  h1: { fontFamily: fonts.display, fontSize: 30, fontWeight: '700', color: colors.onSurface },
-  card: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.lg, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
-  avatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: colors.onBrand, fontWeight: '700', fontSize: 20 },
-  name: { fontSize: 18, fontWeight: '700', color: colors.onSurface },
-  identifier: { fontSize: 12, color: colors.muted, marginTop: 2 },
-  hint: { fontSize: 12, color: colors.muted, marginTop: 2 },
-  editBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
-  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, paddingHorizontal: spacing.lg, marginTop: spacing.md },
-  statBox: { width: '47%', flexGrow: 1, padding: spacing.md, borderRadius: radius.lg, minHeight: 90 },
-  statValue: { fontFamily: fonts.display, fontSize: 26, fontWeight: '700', color: colors.onSurface, marginTop: 6 },
-  statLabel: { color: colors.mutedStrong, fontSize: 12, fontWeight: '600' },
-  menu: { marginTop: spacing.lg, marginHorizontal: spacing.lg, backgroundColor: colors.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
-  menuItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
-  menuText: { flex: 1, fontSize: 14, color: colors.onSurface, fontWeight: '600' },
-  logoutBtn: { flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'center', marginTop: spacing.xl, paddingHorizontal: spacing.lg, height: 44, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.error },
-  logoutText: { color: colors.error, fontWeight: '700' },
-  deleteBtn: { alignSelf: 'center', marginTop: spacing.md, padding: spacing.sm },
-  deleteText: { color: colors.muted, fontSize: 13, textDecorationLine: 'underline' },
+  person: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg },
+  avatar: { width: 68, height: 68, borderRadius: 34, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: colors.onBrand, fontWeight: '700', fontSize: 24 },
+  name: { fontSize: 20, fontWeight: '700', color: colors.onSurface },
+  detail: { fontSize: 14, color: colors.muted, marginTop: 2 },
+  stats: { marginHorizontal: spacing.lg, marginTop: spacing.lg, gap: 12 },
+  grid: { flexDirection: 'row', gap: 12 },
+  stat: { flex: 1, padding: spacing.md, borderRadius: radius.lg },
+  statValue: { fontFamily: fonts.display, fontSize: 28, fontWeight: '700', color: colors.onSurface, marginTop: 6 },
+  statLabel: { fontSize: 14, fontWeight: '500', color: colors.mutedStrong },
+  more: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 36 },
+  moreText: { fontSize: 15, fontWeight: '700', color: colors.brandSecondary },
+  menu: { marginHorizontal: spacing.lg, paddingVertical: 4 },
 });

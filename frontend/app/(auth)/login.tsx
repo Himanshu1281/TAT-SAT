@@ -1,37 +1,39 @@
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, ActivityIndicator, Linking } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { AppleButton } from '@/src/components/AppleButton';
+import { Screen, TopBar } from '@/src/components/ui';
 import { useAuth } from '@/src/context/AuthContext';
+import { googleAvailable } from '@/src/googleAuth';
 import { useSlow } from '@/src/hooks/use-slow';
-import { colors, spacing, radius, fonts } from '@/src/theme';
+import { colors, fonts, radius, spacing } from '@/src/theme';
+
+const PRIVACY_URL = 'https://itatsat.com/#privacy';
 
 export default function Login() {
   const router = useRouter();
-  const { user, signInWithGoogle } = useAuth();
+  const { user, signInWithGoogle, signInWithApple } = useAuth();
   const [loading, setLoading] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const slow = useSlow(connecting);
 
-  // On some Android devices the Google redirect arrives via the deep-link listener
-  // instead of the auth-session result, so leave this screen once a user is set.
+  // Leave this screen once a user is set, whichever way the sign-in came back.
   useEffect(() => {
-    if (!user) return;
-    router.replace(user.onboarded ? '/(tabs)' : '/(auth)/profile-setup');
+    if (user) router.replace(user.onboarded ? '/(tabs)' : '/(auth)/profile-setup');
   }, [user, router]);
 
-  const onGoogle = async () => {
+  const signIn = async (method: typeof signInWithGoogle) => {
     setError(null);
     setLoading(true);
     try {
-      const res = await signInWithGoogle(() => setConnecting(true));
-      // On web, redirect happens via window.location — nothing else to do here.
-      // Navigation happens in the effect above once the user is set.
-      if (!res) return;
+      await method(() => setConnecting(true));
     } catch (e: any) {
-      setError(e?.message || 'Google sign-in failed. Please try again.');
+      setError(e?.code === 'auth/account-exists-with-different-credential'
+        ? 'You already have an account with this email. Please sign in the way you did before.'
+        : e?.message || 'Sign-in failed. Please try again.');
     } finally {
       setConnecting(false);
       setLoading(false);
@@ -39,69 +41,57 @@ export default function Login() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']} testID="login-screen">
-      <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
-        <Pressable style={styles.back} onPress={() => (router.canGoBack() ? router.back() : router.replace('/onboarding'))} testID="login-back-btn">
-          <Ionicons name="chevron-back" size={22} color={colors.onSurface} />
-        </Pressable>
-        <View style={styles.body}>
-          <Text style={styles.title}>Namaste</Text>
-          <Text style={styles.subtitle}>Sign in to continue your{"\n"}spiritual journey</Text>
-
-          <View style={{ height: spacing.xxxl }} />
-
-          <Pressable
-            testID="google-signin-btn"
-            disabled={loading}
-            onPress={onGoogle}
-            style={({ pressed }) => [styles.cta, (pressed || loading) && { opacity: 0.85 }]}
-          >
-            {loading ? (
-              <ActivityIndicator color={colors.onBrand} />
-            ) : (
-              <View style={styles.ctaInner}>
-                <View style={styles.googleMark}>
-                  <Ionicons name="logo-google" size={16} color={colors.onSurface} />
-                </View>
-                <Text style={styles.ctaText}>Sign in with Google</Text>
-              </View>
-            )}
-          </Pressable>
-
-          {slow ? <Text style={styles.wait} testID="login-wait">Connecting... this can take up to a minute.</Text> : null}
-          {error ? <Text style={styles.error} testID="login-error">{error}</Text> : null}
-
-          <Text style={styles.tos}>By continuing, you agree to I Tat Sat&apos;s Terms &amp; <Text testID="privacy-link" style={{ textDecorationLine: 'underline' }} onPress={() => Linking.openURL('https://itatsat.com/#privacy')}>Privacy Policy</Text>.</Text>
+    <Screen testID="login-screen" bottom>
+      <TopBar backID="login-back-btn" onBack={() => (router.canGoBack() ? router.back() : router.replace('/onboarding'))} />
+      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <View style={styles.welcome}>
+          <Image source={require('../../assets/images/icon.png')} style={styles.logo} accessibilityLabel="I Tat Sat" />
+          <Text style={styles.title} accessibilityRole="header">Namaste</Text>
+          <Text style={styles.subtitle}>Sign in to keep your diary, progress and questions safe.</Text>
         </View>
+
+        <View style={{ gap: 12 }}>
+          <AppleButton onPress={() => signIn(signInWithApple)} disabled={loading} />
+          {googleAvailable ? (
+            <Pressable
+              testID="google-signin-btn"
+              disabled={loading}
+              onPress={() => signIn(signInWithGoogle)}
+              accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
+              style={({ pressed }) => [styles.google, (pressed || loading) && { opacity: 0.8 }]}
+            >
+              {loading ? <ActivityIndicator color={colors.onBrand} /> : (
+                <>
+                  <View style={styles.googleMark}><Ionicons name="logo-google" size={17} color={colors.onSurface} /></View>
+                  <Text style={styles.googleText}>Continue with Google</Text>
+                </>
+              )}
+            </Pressable>
+          ) : null}
+        </View>
+
+        {slow ? <Text style={styles.wait} testID="login-wait">Connecting… this can take up to a minute.</Text> : null}
+        {error ? <Text style={styles.error} testID="login-error">{error}</Text> : null}
+        <Text style={styles.terms}>
+          By continuing, you agree to our{' '}
+          <Text testID="privacy-link" style={{ textDecorationLine: 'underline' }} accessibilityRole="link" onPress={() => Linking.openURL(PRIVACY_URL)}>privacy policy</Text>.
+        </Text>
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.surface },
-  back: { padding: spacing.md, marginLeft: spacing.xs, alignSelf: 'flex-start' },
-  body: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, flex: 1 },
-  title: { fontFamily: fonts.display, fontSize: 40, fontWeight: '700', color: colors.onSurface },
-  subtitle: { color: colors.muted, marginTop: spacing.sm, fontSize: 15, lineHeight: 22 },
-  cta: {
-    height: 56,
-    backgroundColor: colors.brand,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ctaInner: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  googleMark: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ctaText: { color: colors.onBrand, fontWeight: '700', fontSize: 16, letterSpacing: 0.3 },
-  error: { color: colors.error, marginTop: spacing.md, fontSize: 13, textAlign: 'center' },
-  wait: { color: colors.muted, marginTop: spacing.md, fontSize: 13, textAlign: 'center' },
-  tos: { textAlign: 'center', color: colors.muted, fontSize: 12, marginTop: spacing.md },
+  body: { flexGrow: 1, paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+  welcome: { flex: 1, minHeight: 300, alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 112, height: 112, borderRadius: 26 },
+  title: { fontFamily: fonts.display, fontSize: 38, fontWeight: '700', color: colors.onSurface, marginTop: spacing.lg },
+  subtitle: { color: colors.muted, fontSize: 16, lineHeight: 24, textAlign: 'center', marginTop: spacing.sm, maxWidth: 290 },
+  google: { minHeight: 56, flexDirection: 'row', gap: 12, borderRadius: radius.pill, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
+  googleMark: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  googleText: { color: colors.onBrand, fontWeight: '700', fontSize: 17 },
+  wait: { color: colors.muted, fontSize: 15, textAlign: 'center', marginTop: spacing.md },
+  error: { color: colors.error, fontSize: 15, lineHeight: 22, textAlign: 'center', marginTop: spacing.md },
+  terms: { textAlign: 'center', color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: spacing.lg },
 });

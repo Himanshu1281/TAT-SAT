@@ -76,5 +76,5 @@ export const api = {
   post: (p: string, body?: any, { repeatable = false } = {}) =>
     request(p, { method: 'POST', body: JSON.stringify(body || {}) }, repeatable),
   put: (p: string, body?: any) => request(p, { method: 'PUT', body: JSON.stringify(body || {}) }),
-  del: (p: string) => request(p, { method: 'DELETE' }),
+  del: (p: string, body?: any) => request(p, { method: 'DELETE', body: body ? JSON.stringify(body) : undefined }),
 };

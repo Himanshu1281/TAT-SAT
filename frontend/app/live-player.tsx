@@ -1,17 +1,21 @@
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ActivityIndicator, Platform, Linking, Dimensions } from 'react-native';
+import { ActivityIndicator, Linking, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { WebView } from 'react-native-webview';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { api } from '@/src/api/client';
-import { colors, spacing, radius } from '@/src/theme';
+import { IconButton, Segmented, TopBar } from '@/src/components/ui';
+import { colors, spacing } from '@/src/theme';
 
 type Mode = 'both' | 'video' | 'chat';
+const MODES: { key: Mode; label: string }[] = [{ key: 'both', label: 'Both' }, { key: 'video', label: 'Video' }, { key: 'chat', label: 'Chat' }];
+// YouTube refuses to play inside an app that does not say who it is (error 153)
+const YOUTUBE_HEADERS = { Referer: 'https://itatsat.com/' };
 
 export default function LivePlayer() {
   const { ytid, channel, title, live } = useLocalSearchParams<{ ytid?: string; channel?: string; title?: string; live?: string }>();
-  const router = useRouter();
   const [mode, setMode] = useState<Mode>('both');
   const [videoId, setVideoId] = useState<string | null>(ytid ? String(ytid) : null);
   const [isLiveNow, setIsLiveNow] = useState<boolean | null>(live === '1' ? true : live === '0' ? false : null);
@@ -54,8 +58,7 @@ export default function LivePlayer() {
   };
 
   // Layout math for `both` mode: video keeps 16:9, chat takes the rest.
-  const screenH = Dimensions.get('window').height;
-  const width = Dimensions.get('window').width;
+  const { width, height: screenH } = useWindowDimensions();
   const videoH = Math.min(Math.round((width * 9) / 16), Math.round(screenH * 0.45));
 
   const showVideo = mode !== 'chat' && !!videoSrc;
@@ -63,56 +66,36 @@ export default function LivePlayer() {
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }} testID="live-player">
+      <StatusBar style="light" />
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-        <View style={styles.header}>
-          <Pressable testID="live-close" onPress={() => router.back()} style={styles.iconBtn}>
-            <Ionicons name="chevron-down" size={22} color="#fff" />
-          </Pressable>
-          <View style={{ flex: 1, alignItems: 'center' }}>
-            <Text style={styles.title} numberOfLines={1}>{String(title || 'Live')}</Text>
-            {isLiveNow ? (
-              <View style={styles.liveDot}><View style={styles.liveDotInner} /><Text style={styles.liveDotText}>LIVE NOW</Text></View>
-            ) : null}
-          </View>
-          <Pressable testID="live-open-youtube" onPress={openOnYouTube} style={styles.iconBtn}>
-            <Ionicons name="logo-youtube" size={18} color="#fff" />
-          </Pressable>
-        </View>
+        <TopBar
+          title={String(title || 'Live')}
+          dark
+          backIcon="chevron-down"
+          backID="live-close"
+          right={<IconButton icon="logo-youtube" label="Open in YouTube" dark onPress={openOnYouTube} testID="live-open-youtube" />}
+        />
+        {isLiveNow ? <Text style={styles.live}>Live now</Text> : null}
 
-        {/* Mode segmented control */}
-        <View style={styles.segmentWrap}>
-          <View style={styles.segment}>
-            {(['both', 'video', 'chat'] as Mode[]).map(m => (
-              <Pressable
-                key={m}
-                testID={`mode-${m}`}
-                onPress={() => setMode(m)}
-                disabled={m === 'chat' && !chatSrc}
-                style={[styles.segBtn, mode === m && styles.segActive, m === 'chat' && !chatSrc && { opacity: 0.4 }]}
-              >
-                <Ionicons
-                  name={m === 'video' ? 'videocam' : m === 'chat' ? 'chatbubbles' : 'apps'}
-                  size={13}
-                  color={mode === m ? colors.onBrand : '#fff'}
-                />
-                <Text style={[styles.segText, mode === m && styles.segTextActive]}>
-                  {m === 'both' ? 'Both' : m === 'video' ? 'Video' : 'Chat'}
-                </Text>
-              </Pressable>
-            ))}
+        {/* Chat only exists while the stream is live */}
+        {chatSrc ? (
+          <View style={{ paddingHorizontal: spacing.md, paddingBottom: spacing.md }}>
+            <Segmented dark options={MODES} value={mode} onChange={setMode} testPrefix="mode" />
           </View>
-        </View>
+        ) : null}
 
         {/* Video */}
         {showVideo && videoSrc ? (
-          <View style={[styles.videoBox, mode === 'both' ? { height: videoH } : { flex: 1 }]}>
+          <View style={[styles.videoBox, mode === 'both' && showChat ? { height: videoH } : { flex: 1 }]}>
             {Platform.OS === 'web' ? (
               // @ts-ignore
               <iframe src={videoSrc} style={{ width: '100%', height: '100%', border: 0 }} allow="autoplay; encrypted-media; fullscreen" allowFullScreen />
             ) : (
               <WebView
-                source={{ uri: videoSrc }}
+                source={{ uri: videoSrc, headers: YOUTUBE_HEADERS }}
                 allowsFullscreenVideo
+                allowsInlineMediaPlayback
+                mediaPlaybackRequiresUserAction={false}
                 javaScriptEnabled
                 domStorageEnabled
                 startInLoadingState
@@ -125,7 +108,7 @@ export default function LivePlayer() {
 
         {/* Chat */}
         {showChat && chatSrc ? (
-          <View style={[styles.chatBox, mode === 'both' ? { flex: 1 } : { flex: 1 }]}>
+          <View style={[styles.chatBox, { flex: 1 }]}>
             <View style={styles.chatHead}>
               <Ionicons name="chatbubbles" size={14} color={colors.brand} />
               <Text style={styles.chatHeadText}>Live Chat</Text>
@@ -135,7 +118,7 @@ export default function LivePlayer() {
               <iframe src={chatSrc} style={{ width: '100%', flex: 1, border: 0 }} />
             ) : (
               <WebView
-                source={{ uri: chatSrc }}
+                source={{ uri: chatSrc, headers: YOUTUBE_HEADERS }}
                 javaScriptEnabled
                 domStorageEnabled
                 startInLoadingState
@@ -151,7 +134,7 @@ export default function LivePlayer() {
 
         {!showVideo && !showChat ? (
           <View style={styles.emptyChat}>
-            {resolving ? <ActivityIndicator color={colors.brand} /> : <Text style={styles.emptyText}>{videoSrc ? 'Chat is available once Guruji is live.' : 'No stream available right now.'}</Text>}
+            {resolving ? <ActivityIndicator color={colors.brand} /> : <Text style={styles.emptyText}>{videoSrc ? 'Chat opens when Guruji is live.' : 'No stream is available right now.'}</Text>}
           </View>
         ) : null}
       </SafeAreaView>
@@ -160,22 +143,11 @@ export default function LivePlayer() {
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
-  title: { color: '#fff', fontWeight: '700', paddingHorizontal: 8 },
-  liveDot: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.error, paddingHorizontal: 8, height: 20, borderRadius: 10, marginTop: 2 },
-  liveDotInner: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
-  liveDotText: { color: '#fff', fontSize: 9, fontWeight: '800', letterSpacing: 1 },
-  segmentWrap: { paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
-  segment: { flexDirection: 'row', backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: radius.pill, padding: 3 },
-  segBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: 34, borderRadius: radius.pill },
-  segActive: { backgroundColor: colors.brand },
-  segText: { color: '#fff', fontSize: 12, fontWeight: '700' },
-  segTextActive: { color: colors.onBrand },
+  live: { alignSelf: 'center', overflow: 'hidden', backgroundColor: colors.error, color: '#fff', fontSize: 13, fontWeight: '700', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 13, marginBottom: 12 },
   videoBox: { backgroundColor: '#000' },
   chatBox: { backgroundColor: '#0F0F0F', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)' },
   chatHead: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.md, paddingVertical: 6, backgroundColor: '#101010' },
-  chatHeadText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  chatHeadText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   emptyChat: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
-  emptyText: { color: 'rgba(255,255,255,0.6)', textAlign: 'center' },
+  emptyText: { color: 'rgba(255,255,255,0.75)', fontSize: 16, lineHeight: 24, textAlign: 'center' },
 });

@@ -1,86 +1,72 @@
-import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, FlatList } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
-import { colors, spacing, radius, fonts } from '@/src/theme';
-
-const TABS: { key: 'music' | 'story' | 'counting_sheep'; label: string }[] = [
-  { key: 'music', label: 'Music' },
-  { key: 'story', label: 'Bedtime Stories' },
-  { key: 'counting_sheep', label: 'Counting Sheep' },
-];
+import { LoadFailed, PhotoCard, Screen, SectionTitle, Skeletons, TopBar } from '@/src/components/ui';
+import { useLoad } from '@/src/hooks/use-load';
+import { colors, fonts, night, radius, spacing } from '@/src/theme';
 
 export default function Sleep() {
   const router = useRouter();
-  const [tab, setTab] = useState<'music' | 'story' | 'counting_sheep'>('music');
-  const [items, setItems] = useState<any[]>([]);
-
-  useEffect(() => {
-    (async () => {
-      const rows = await api.get(`/sleep/content?kind=${tab}`);
-      setItems(rows);
-    })();
-  }, [tab]);
+  const { data, failed, reload } = useLoad(async () => {
+    const [meditations, sounds] = await Promise.all([api.get('/meditations?category=sleep'), api.get('/music')]);
+    return { meditations, sounds };
+  });
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#101828' }} testID="sleep-screen">
-      <LinearGradient colors={['#1E1A46', '#101828']} style={StyleSheet.absoluteFill as any} />
-      <SafeAreaView edges={['top']}>
-        <View style={styles.header}>
-          <Pressable testID="sleep-back" onPress={() => router.back()} style={styles.iconBtn}>
-            <Ionicons name="chevron-back" size={20} color="#fff" />
-          </Pressable>
-          <Text style={styles.title}>Good Night 🌙</Text>
-          <View style={{ width: 40 }} />
-        </View>
-        <View style={styles.subtitleWrap}>
-          <Text style={styles.subtitle}>Rest your mind. Let&apos;s find peace.</Text>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsRow}>
-          {TABS.map(t => (
-            <Pressable key={t.key} testID={`sleep-tab-${t.key}`} onPress={() => setTab(t.key)} style={[styles.chip, { flexShrink: 0 }, tab === t.key && styles.chipActive]}>
-              <Text style={[styles.chipText, tab === t.key && styles.chipTextActive]}>{t.label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </SafeAreaView>
-      <FlatList
-        data={items}
-        keyExtractor={(i) => i.id}
-        contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: 40 }}
-        renderItem={({ item }) => (
-          <View style={styles.card} testID={`sleep-item-${item.id}`}>
-            <Image source={{ uri: item.cover }} style={styles.img} contentFit="cover" />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.itemTitle}>{item.title}</Text>
-              <Text style={styles.itemMeta}>{item.duration_minutes} min</Text>
-            </View>
-            <View style={styles.playBtn}><Ionicons name="play" size={16} color={colors.onBrand} /></View>
+    <Screen dark testID="sleep-screen">
+      <TopBar title="Sleep" dark backID="sleep-back" />
+      {failed ? <LoadFailed onRetry={reload} dark /> : !data ? <Skeletons count={3} dark /> : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing.xxl }}>
+          <Text style={styles.lead}>Rest your mind.{'\n'}Let the day go.</Text>
+
+          <SectionTitle title="Wind down" dark />
+          <View style={styles.cards}>
+            {data.meditations.map((m: any) => (
+              <PhotoCard
+                key={m.id}
+                testID={`sleep-med-${m.id}`}
+                cover={m.cover}
+                title={m.title}
+                minutes={m.duration_minutes}
+                onPress={() => router.push({ pathname: '/meditation-player', params: { id: m.id } })}
+                style={{ flex: 1, height: 170 }}
+              />
+            ))}
           </View>
-        )}
-      />
-    </View>
+
+          <SectionTitle title="Calming sounds" hint="Plays for 30 minutes, or as long as you choose" dark />
+          <View style={{ paddingHorizontal: spacing.lg, gap: 12 }}>
+            {data.sounds.map((t: any) => (
+              <Pressable
+                key={t.id}
+                testID={`sleep-sound-${t.id}`}
+                onPress={() => router.push({ pathname: '/meditation-player', params: { track: t.id } })}
+                accessibilityRole="button"
+                accessibilityLabel={`Play ${t.title}`}
+                style={({ pressed }) => [styles.sound, pressed && { opacity: 0.7 }]}
+              >
+                <View style={styles.thumb}>
+                  <Ionicons name="musical-notes" size={22} color={colors.brand} />
+                  <Image source={{ uri: t.cover }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                </View>
+                <Text style={styles.soundTitle} numberOfLines={2}>{t.title}</Text>
+                <View style={styles.play}><Ionicons name="play" size={18} color={colors.onBrand} style={{ marginLeft: 2 }} /></View>
+              </Pressable>
+            ))}
+          </View>
+        </ScrollView>
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
-  title: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  subtitleWrap: { paddingHorizontal: spacing.lg },
-  subtitle: { fontFamily: fonts.display, color: '#fff', fontSize: 26, fontWeight: '600' },
-  tabsRow: { paddingHorizontal: spacing.lg, gap: spacing.sm, paddingVertical: spacing.md },
-  chip: { paddingHorizontal: 14, height: 36, borderRadius: radius.pill, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' },
-  chipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
-  chipText: { color: '#fff', fontSize: 13 },
-  chipTextActive: { color: colors.onBrand, fontWeight: '700' },
-  card: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.sm, backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: radius.lg, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' },
-  img: { width: 60, height: 60, borderRadius: radius.md },
-  itemTitle: { color: '#fff', fontWeight: '700', fontSize: 15 },
-  itemMeta: { color: 'rgba(255,255,255,0.6)', fontSize: 12, marginTop: 2 },
-  playBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
+  lead: { fontFamily: fonts.display, color: night.text, fontSize: 28, lineHeight: 38, fontWeight: '600', paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  cards: { flexDirection: 'row', gap: spacing.md, paddingHorizontal: spacing.lg },
+  sound: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: 12, borderRadius: radius.lg, backgroundColor: night.card, borderWidth: 1, borderColor: night.border },
+  thumb: { width: 56, height: 56, borderRadius: radius.md, overflow: 'hidden', backgroundColor: 'rgba(255,186,61,0.15)', alignItems: 'center', justifyContent: 'center' },
+  soundTitle: { flex: 1, color: night.text, fontSize: 16, fontWeight: '700' },
+  play: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
 });

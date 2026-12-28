@@ -1,52 +1,104 @@
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { colors, spacing, radius, fonts } from '@/src/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Button } from '@/src/components/ui';
+import { colors, fonts, radius, spacing, TOUCH } from '@/src/theme';
+import { SLIDES } from '@/src/welcome';
 
+/** Three sliding screens on what meditation gives you, shown before signing in. */
 export default function Onboarding() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const pages = useRef<ScrollView>(null);
+  const [index, setIndex] = useState(0);
+  // Pages of a sideways list do not stretch by themselves
+  const [height, setHeight] = useState(0);
+  const last = index === SLIDES.length - 1;
+
+  const signIn = () => router.push('/(auth)/login');
+  const goTo = (i: number) => {
+    pages.current?.scrollTo({ x: i * width, animated: true });
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }} testID="onboarding-screen">
-      <Image
-        source={{ uri: 'https://images.pexels.com/photos/13849283/pexels-photo-13849283.jpeg' }}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
-      />
-      <LinearGradient
-        colors={['rgba(247,246,242,0.2)', 'rgba(247,246,242,0.85)', '#F7F6F2']}
-        locations={[0, 0.55, 1]}
-        style={StyleSheet.absoluteFill}
-      />
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-        <View style={styles.top}>
-          <Text style={styles.brandMark}>◈</Text>
-        </View>
-        <View style={styles.bottom}>
-          <Text style={styles.h1}>Awaken{"\n"}Your True Self</Text>
-          <Text style={styles.sub}>Meditation, Yoga and Wisdom{"\n"}for a better you.</Text>
-          <Pressable
-            testID="onboarding-continue-btn"
-            onPress={() => router.push('/(auth)/login')}
-            style={({ pressed }) => [styles.cta, pressed && { opacity: 0.9 }]}
+      <StatusBar style="dark" />
+      <ScrollView
+        ref={pages}
+        horizontal
+        pagingEnabled
+        bounces={false}
+        overScrollMode="never"
+        showsHorizontalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={(e) => setIndex(Math.max(0, Math.min(SLIDES.length - 1, Math.round(e.nativeEvent.contentOffset.x / width))))}
+        onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
+        style={{ flex: 1 }}
+      >
+        {SLIDES.map((s, i) => (
+          <View
+            key={s.key}
+            style={{ width, height }}
+            testID={`slide-${s.key}`}
+            accessibilityElementsHidden={i !== index}
+            importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
           >
-            <Text style={styles.ctaText}>Begin Your Journey</Text>
-          </Pressable>
-          <Text style={styles.footer}>Founded by Guruji Sundar · Aathman Awareness Center</Text>
+            <View style={styles.photo}>
+              <Image source={{ uri: s.image }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={s.position} transition={250} />
+              <LinearGradient colors={['rgba(247,246,242,0)', '#F7F6F2']} locations={[0.6, 0.98]} style={[StyleSheet.absoluteFill, { bottom: -1 }]} />
+            </View>
+            <View style={styles.words}>
+              <Text style={styles.title} accessibilityRole="header">{s.title}</Text>
+              <Text style={styles.body}>{s.body}</Text>
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+
+      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.lg }]}>
+        <View style={styles.dots}>
+          {SLIDES.map((s, i) => (
+            <Pressable key={s.key} testID={`dot-${i + 1}`} onPress={() => goTo(i)} hitSlop={{ top: 16, bottom: 16 }} style={styles.dotArea}
+              accessibilityRole="button" accessibilityLabel={`Screen ${i + 1} of ${SLIDES.length}`} accessibilityState={{ selected: i === index }}>
+              <View style={[styles.dot, i === index && styles.dotOn]} />
+            </Pressable>
+          ))}
         </View>
-      </SafeAreaView>
+        <View style={styles.action}>
+          {last ? <Button title="Continue" onPress={signIn} testID="onboarding-continue-btn" style={styles.continue} /> : null}
+        </View>
+      </View>
+
+      <Pressable
+        testID="onboarding-skip"
+        onPress={signIn}
+        accessibilityRole="button"
+        accessibilityLabel="Skip to sign in"
+        style={({ pressed }) => [styles.skip, { top: insets.top + spacing.md }, pressed && { opacity: 0.7 }]}
+      >
+        <Text style={styles.skipText}>Skip</Text>
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  top: { flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: spacing.xl },
-  brandMark: { fontSize: 28, color: colors.brand, letterSpacing: 6 },
-  bottom: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xl },
-  h1: { fontFamily: fonts.display, fontSize: 44, lineHeight: 52, fontWeight: '700', color: colors.onSurface, textAlign: 'center' },
-  sub: { textAlign: 'center', color: colors.muted, marginTop: spacing.md, fontSize: 15, lineHeight: 22 },
-  cta: { marginTop: spacing.xl, height: 56, backgroundColor: colors.brand, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  ctaText: { color: colors.onBrand, fontWeight: '700', fontSize: 16, letterSpacing: 0.5 },
-  footer: { textAlign: 'center', color: colors.muted, fontSize: 12, marginTop: spacing.md },
+  photo: { flex: 1, minHeight: 160, overflow: 'hidden' },
+  words: { minHeight: 176, paddingHorizontal: spacing.xl, paddingTop: spacing.sm, alignItems: 'center' },
+  title: { fontFamily: fonts.display, fontSize: 34, lineHeight: 42, fontWeight: '700', color: colors.onSurface, textAlign: 'center' },
+  body: { fontSize: 17, lineHeight: 26, color: colors.mutedStrong, textAlign: 'center', marginTop: spacing.md, maxWidth: 340 },
+  footer: { alignItems: 'center', paddingTop: spacing.sm },
+  dots: { flexDirection: 'row' },
+  dotArea: { paddingHorizontal: 6, paddingVertical: 8 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#D0CCC2' },
+  dotOn: { width: 26, backgroundColor: colors.brand },
+  action: { height: 56, marginTop: spacing.md, justifyContent: 'center' },
+  continue: { minHeight: 56, minWidth: 220 },
+  skip: { position: 'absolute', right: spacing.md, minWidth: 68, minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' },
+  skipText: { fontSize: 16, fontWeight: '700', color: colors.onSurface },
 });

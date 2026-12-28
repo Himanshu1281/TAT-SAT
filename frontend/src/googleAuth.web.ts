@@ -1,16 +1,11 @@
-import {
-  browserPopupRedirectResolver, GoogleAuthProvider, inMemoryPersistence, initializeAuth, signInWithPopup,
-} from 'firebase/auth';
-import { getFirebaseApp } from './firebaseApp';
+import { browserPopupRedirectResolver, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { firebaseAuth } from './firebaseApp';
 
-let auth: ReturnType<typeof initializeAuth> | null = null;
+export const googleAvailable = true;
 
 /** Opens Google sign-in. Returns a Firebase ID token, or null if the user cancelled. */
 export async function getFirebaseIdToken(): Promise<string | null> {
-  auth ??= initializeAuth(getFirebaseApp(), {
-    persistence: inMemoryPersistence,
-    popupRedirectResolver: browserPopupRedirectResolver,
-  });
+  const auth = firebaseAuth(browserPopupRedirectResolver);
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {

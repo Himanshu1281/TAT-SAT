@@ -1,180 +1,133 @@
-import { useCallback, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator, ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
-import { colors, spacing, radius, fonts } from '@/src/theme';
+import { Button, IconButton, LoadFailed, Notice, PageHeader, Screen, Skeletons } from '@/src/components/ui';
+import { dayKey, friendlyDay, fromDayKey } from '@/src/dates';
+import { moodFor } from '@/src/moods';
+import { colors, fonts, radius, spacing, tints } from '@/src/theme';
 
-const MOOD_EMOJI: Record<string, string> = { happy: '😊', calm: '😌', grateful: '🙏', reflective: '🪔', blessed: '✨' };
-const CAL_DAYS = 30;
-
-function formatDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function labelFor(dateStr: string): { day: string; wd: string } {
-  const d = new Date(dateStr + 'T12:00:00');
-  return {
-    day: String(d.getDate()),
-    wd: ['S', 'M', 'T', 'W', 'T', 'F', 'S'][d.getDay()],
-  };
-}
+const DAYS_SHOWN = 30;
 
 export default function DiaryTab() {
   const router = useRouter();
-  const [allEntries, setAllEntries] = useState<any[]>([]);
-  const [datesWithEntries, setDatesWithEntries] = useState<Record<string, number>>({});
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const calendarDays = useMemo(() => {
-    const arr: string[] = [];
-    const today = new Date();
-    for (let i = CAL_DAYS - 1; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      arr.push(formatDate(d));
-    }
-    return arr;
-  }, []);
+  const strip = useRef<ScrollView>(null);
+  const [entries, setEntries] = useState<any[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [day, setDay] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    setFailed(false);
     try {
-      const [entries, dates] = await Promise.all([
-        api.get('/diary'),
-        api.get('/diary/dates'),
-      ]);
-      setAllEntries(entries);
-      const map: Record<string, number> = {};
-      for (const d of dates) map[d.date] = d.count;
-      setDatesWithEntries(map);
+      setEntries(await api.get('/diary'));
     } catch {
-      // e.g. signed out while this tab was mounted; keep the current list
-    } finally { setLoading(false); }
+      setFailed(true); // entries already on screen stay there
+    }
   }, []);
+  useFocusEffect(useCallback(() => { load(); setDay(null); }, [load]));
 
-  useFocusEffect(useCallback(() => { load(); setSelectedDate(null); }, [load]));
-
-  const filtered = selectedDate ? allEntries.filter(e => e.date === selectedDate) : allEntries;
+  const days = Array.from({ length: DAYS_SHOWN }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (DAYS_SHOWN - 1 - i));
+    return dayKey(d);
+  });
+  const written = useMemo(() => new Set((entries || []).map((e) => e.date)), [entries]);
+  const rows = (entries || []).filter((e) => !day || e.date === day);
+  const write = () => router.push('/journal-entry');
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface }} testID="diary-screen">
-      <SafeAreaView edges={['top']}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.tag}>SPIRITUAL JOURNAL</Text>
-            <Text style={styles.h1}>Dear Diary</Text>
-          </View>
-          <Pressable testID="add-entry-btn" onPress={() => router.push('/journal-entry')} style={styles.addBtn}>
-            <Ionicons name="add" size={22} color={colors.onBrand} />
-          </Pressable>
-        </View>
-      </SafeAreaView>
+    <Screen testID="diary-screen">
+      <PageHeader title="Dear Diary" right={<IconButton icon="add" label="Write a new entry" filled onPress={write} testID="add-entry-btn" />} />
 
-      {/* Calendar strip */}
-      <View style={styles.calWrap}>
-        <View style={styles.calHead}>
-          <Text style={styles.calTitle}>Last 30 days</Text>
-          {selectedDate ? (
-            <Pressable testID="clear-date" onPress={() => setSelectedDate(null)} style={styles.clearBtn}>
-              <Text style={styles.clearText}>Clear</Text>
+      {/* Today is on the right, so start there */}
+      <ScrollView
+        ref={strip}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        onContentSizeChange={() => strip.current?.scrollToEnd({ animated: false })}
+        style={styles.strip}
+        contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.lg }}
+      >
+        {days.map((d) => {
+          const on = d === day;
+          const date = fromDayKey(d);
+          return (
+            <Pressable
+              key={d}
+              testID={`cal-day-${d}`}
+              onPress={() => setDay(on ? null : d)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${friendlyDay(d)}${written.has(d) ? ', has an entry' : ''}`}
+              style={[styles.day, d === dayKey() && { borderColor: colors.brand }, on && styles.dayOn]}
+            >
+              <Text style={[styles.weekday, on && { color: 'rgba(255,255,255,0.75)' }]} allowFontScaling={false}>{date.toLocaleDateString(undefined, { weekday: 'short' })}</Text>
+              <Text style={[styles.dayNumber, on && { color: '#FFFFFF' }]} allowFontScaling={false}>{date.getDate()}</Text>
+              <View style={[styles.dot, written.has(d) && { backgroundColor: colors.brand }]} />
             </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {!entries && failed ? <LoadFailed onRetry={load} /> : !entries ? <Skeletons count={3} /> : (
+        <FlatList
+          data={rows}
+          keyExtractor={(e) => e.id}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxl }}
+          ListHeaderComponent={day ? (
+            <View style={styles.filter}>
+              <Text style={styles.filterText}>{friendlyDay(day)}</Text>
+              <Button title="Show all" variant="outline" small onPress={() => setDay(null)} testID="clear-date" />
+            </View>
           ) : null}
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.calRow}>
-          {calendarDays.map(d => {
-            const has = !!datesWithEntries[d];
-            const isSel = selectedDate === d;
-            const lbl = labelFor(d);
-            const isToday = d === formatDate(new Date());
+          ListEmptyComponent={(
+            <Notice
+              icon="book-outline"
+              title={day ? 'No entry on this day' : 'Your first page is waiting'}
+              body={day ? undefined : 'A few honest words are enough. Only you can read your diary.'}
+              action={day ? undefined : 'Write an entry'}
+              onAction={write}
+              testID="diary-empty"
+              actionID="empty-add-btn"
+            />
+          )}
+          renderItem={({ item }) => {
+            const mood = moodFor(item.mood);
             return (
               <Pressable
-                key={d}
-                testID={`cal-day-${d}`}
-                onPress={() => setSelectedDate(isSel ? null : d)}
-                style={[styles.calDay, { flexShrink: 0 }, isSel && styles.calDayActive, isToday && !isSel && styles.calDayToday]}
+                testID={`entry-${item.id}`}
+                onPress={() => router.push({ pathname: '/diary-read', params: { id: item.id } })}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.entry, pressed && { opacity: 0.8 }]}
               >
-                <Text style={[styles.calWd, isSel && styles.calWdActive]}>{lbl.wd}</Text>
-                <Text style={[styles.calDayNum, isSel && styles.calDayNumActive]}>{lbl.day}</Text>
-                {has ? <View style={[styles.calDot, isSel && styles.calDotActive]} /> : <View style={styles.calDotEmpty} />}
+                <View style={[styles.entryMood, { backgroundColor: mood?.tint || tints.grey }]}><Text style={{ fontSize: 22 }}>{mood?.emoji || '📝'}</Text></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.entryDate}>{friendlyDay(item.date)}</Text>
+                  {item.title ? <Text style={styles.entryTitle} numberOfLines={1}>{item.title}</Text> : null}
+                  <Text style={styles.entryBody} numberOfLines={item.title ? 2 : 3}>{item.content}</Text>
+                </View>
               </Pressable>
             );
-          })}
-        </ScrollView>
-      </View>
-
-      {loading ? (
-        <View style={{ paddingTop: 40 }}><ActivityIndicator color={colors.brand} /></View>
-      ) : filtered.length === 0 ? (
-        <View style={styles.empty} testID="diary-empty">
-          <Text style={styles.emptyEmoji}>📖</Text>
-          <Text style={styles.emptyTitle}>{selectedDate ? 'No entries on this day' : 'Begin your journey'}</Text>
-          <Text style={styles.emptyBody}>Every reflection is a step towards awareness.</Text>
-          <Pressable testID="empty-add-btn" onPress={() => router.push('/journal-entry')} style={styles.cta}>
-            <Text style={styles.ctaText}>Write an entry</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <FlatList
-          data={filtered}
-          keyExtractor={(i) => i.id}
-          contentContainerStyle={{ paddingHorizontal: spacing.lg, paddingBottom: 40, paddingTop: spacing.sm, gap: spacing.md }}
-          renderItem={({ item }) => (
-            <Pressable
-              testID={`entry-${item.id}`}
-              onPress={() => router.push({ pathname: '/diary-read', params: { id: item.id } })}
-              style={styles.card}
-            >
-              <View style={styles.cardHead}>
-                {item.mood ? <Text style={{ fontSize: 20 }}>{MOOD_EMOJI[item.mood] || '📝'}</Text> : <Text style={{ fontSize: 20 }}>📝</Text>}
-                <Text style={styles.cardDate}>{item.date}</Text>
-                <Ionicons name="chevron-forward" size={16} color={colors.muted} style={{ marginLeft: 'auto' }} />
-              </View>
-              {item.title ? <Text style={styles.cardTitle} numberOfLines={1}>{item.title}</Text> : null}
-              <Text numberOfLines={3} style={styles.cardBody}>{item.content}</Text>
-            </Pressable>
-          )}
+          }}
         />
       )}
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.md },
-  tag: { color: colors.muted, fontSize: 11, letterSpacing: 2, fontWeight: '700' },
-  h1: { fontFamily: fonts.display, fontSize: 32, fontWeight: '700', color: colors.onSurface, marginTop: 2 },
-  addBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
-  calWrap: { paddingBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
-  calHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.lg, paddingBottom: 4 },
-  calTitle: { color: colors.mutedStrong, fontSize: 12, fontWeight: '700', letterSpacing: 1 },
-  clearBtn: { paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: colors.surfaceTertiary, alignItems: 'center', justifyContent: 'center' },
-  clearText: { fontSize: 11, color: colors.mutedStrong, fontWeight: '700' },
-  calRow: { gap: 6, paddingHorizontal: spacing.lg, paddingTop: 4, paddingBottom: 4 },
-  calDay: { width: 44, height: 60, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, paddingVertical: 4 },
-  calDayActive: { backgroundColor: colors.onSurface, borderColor: colors.onSurface },
-  calDayToday: { borderColor: colors.brand },
-  calWd: { fontSize: 10, color: colors.muted, fontWeight: '700' },
-  calWdActive: { color: 'rgba(255,255,255,0.6)' },
-  calDayNum: { fontFamily: fonts.display, fontSize: 18, fontWeight: '700', color: colors.onSurface, lineHeight: 22 },
-  calDayNumActive: { color: '#fff' },
-  calDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: colors.brand, marginTop: 2 },
-  calDotActive: { backgroundColor: '#fff' },
-  calDotEmpty: { width: 4, height: 4, marginTop: 2 },
-  empty: { alignItems: 'center', padding: spacing.xl, marginTop: 40 },
-  emptyEmoji: { fontSize: 56 },
-  emptyTitle: { fontFamily: fonts.display, fontSize: 22, fontWeight: '700', color: colors.onSurface, marginTop: spacing.md },
-  emptyBody: { color: colors.muted, textAlign: 'center', marginTop: spacing.sm },
-  cta: { marginTop: spacing.lg, backgroundColor: colors.brand, paddingHorizontal: spacing.lg, height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  ctaText: { color: colors.onBrand, fontWeight: '700' },
-  card: { padding: spacing.md, backgroundColor: colors.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cardDate: { color: colors.muted, fontSize: 12 },
-  cardTitle: { color: colors.onSurface, fontSize: 15, fontWeight: '700', marginTop: 6 },
-  cardBody: { color: colors.mutedStrong, fontSize: 13, marginTop: 4, lineHeight: 20 },
+  strip: { flexGrow: 0, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
+  day: { width: 50, height: 70, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
+  dayOn: { backgroundColor: colors.onSurface, borderColor: colors.onSurface },
+  weekday: { fontSize: 12, fontWeight: '600', color: colors.muted },
+  dayNumber: { fontFamily: fonts.display, fontSize: 20, lineHeight: 26, fontWeight: '700', color: colors.onSurface },
+  dot: { width: 6, height: 6, borderRadius: 3, marginTop: 2 },
+  filter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  filterText: { fontSize: 17, fontWeight: '700', color: colors.onSurface },
+  entry: { flexDirection: 'row', gap: spacing.md, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  entryMood: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  entryDate: { fontSize: 13, color: colors.muted, fontWeight: '600' },
+  entryTitle: { fontSize: 17, fontWeight: '700', color: colors.onSurface, marginTop: 2 },
+  entryBody: { fontSize: 15, lineHeight: 22, color: colors.mutedStrong, marginTop: 2 },
 });

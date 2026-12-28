@@ -59,3 +59,25 @@ export const shadow = {
     elevation: 2,
   },
 };
+
+/** Soft backgrounds already used across the app, one per accent colour. */
+export const tints = {
+  brand: '#FFF6E1',
+  brandBorder: '#FFE8B8',
+  violet: '#EEE9FF',
+  green: '#D9F5E9',
+  rose: '#FEE4E2',
+  grey: '#E5E7EB',
+};
+
+/** Night screens (meditation, mantra, sleep). */
+export const night = {
+  gradient: ['#2A1E4A', '#101828'] as const,
+  text: '#FFFFFF',
+  textSoft: 'rgba(255,255,255,0.72)',
+  card: 'rgba(255,255,255,0.08)',
+  border: 'rgba(255,255,255,0.14)',
+};
+
+/** Smallest comfortable touch area on both iPhone and Android. */
+export const TOUCH = 44;

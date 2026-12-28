@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { AppState, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { api, loadToken, setToken, wakeServer } from '../api/client';
+import { getAppleCode, getAppleSignIn } from '../appleAuth';
 import { getFirebaseIdToken, signOutGoogle } from '../googleAuth';
 
 async function registerForPush(userId: string) {
@@ -32,7 +33,7 @@ async function unregisterFromPush() {
   await Promise.race([unregister(), new Promise((resolve) => setTimeout(resolve, 4000))]);
 }
 
-type User = {
+export type User = {
   id: string;
   identifier: string;
   email?: string | null;
@@ -45,6 +46,7 @@ type User = {
   nationality?: string | null;
   avatar?: string | null;
   onboarded?: boolean;
+  uses_apple?: boolean;
   streak?: number;
 };
 
@@ -53,8 +55,11 @@ type Ctx = {
   loading: boolean;
   /** `onConnecting` runs once Google is done and our server is being contacted. */
   signInWithGoogle: (onConnecting?: () => void) => Promise<{ is_new: boolean } | null>;
+  signInWithApple: (onConnecting?: () => void) => Promise<{ is_new: boolean } | null>;
   updateProfile: (u: Partial<User>) => Promise<User>;
   logout: () => Promise<void>;
+  /** False if the user changed their mind at Apple's confirmation. */
+  deleteMyAccount: () => Promise<boolean>;
   refresh: () => Promise<void>;
 };
 
@@ -92,15 +97,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [refresh]);
 
-  const signInWithGoogle = async (onConnecting?: () => void) => {
-    const idToken = await getFirebaseIdToken();
-    if (!idToken) return null;
-    onConnecting?.();
-    const res = await api.post('/auth/firebase', { id_token: idToken }, { repeatable: true });
+  const startSession = async (idToken: string, name?: string) => {
+    const res = await api.post('/auth/firebase', { id_token: idToken, name }, { repeatable: true });
     await setToken(res.token);
     if (res.user?.id) registerForPush(res.user.id);
     setUser(res.user);
     return { is_new: !!res.is_new };
+  };
+
+  const signInWithGoogle = async (onConnecting?: () => void) => {
+    const idToken = await getFirebaseIdToken();
+    if (!idToken) return null;
+    onConnecting?.();
+    return startSession(idToken);
+  };
+
+  const signInWithApple = async (onConnecting?: () => void) => {
+    const result = await getAppleSignIn();
+    if (!result) return null;
+    onConnecting?.();
+    return startSession(result.idToken, result.name);
   };
 
   const updateProfile = async (u: Partial<User>) => {
@@ -116,8 +132,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
   };
 
+  const deleteMyAccount = async () => {
+    // Apple asks the user once more, which lets our server end Sign in with Apple as well
+    const code = user?.uses_apple ? await getAppleCode() : undefined;
+    if (code === null) return false;
+    await api.del('/account', code ? { apple_code: code } : undefined);
+    await logout();
+    return true;
+  };
+
   return (
-    <AuthCtx.Provider value={{ user, loading, signInWithGoogle, updateProfile, logout, refresh }}>
+    <AuthCtx.Provider value={{ user, loading, signInWithGoogle, signInWithApple, updateProfile, logout, deleteMyAccount, refresh }}>
       {children}
     </AuthCtx.Provider>
   );

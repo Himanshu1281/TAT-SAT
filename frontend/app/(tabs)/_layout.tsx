@@ -1,13 +1,20 @@
+import { StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '@/src/theme';
-import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, tints } from '@/src/theme';
+
+const TABS = [
+  { name: 'index', title: 'Home', icon: 'home' },
+  { name: 'meditation', title: 'Meditate', icon: 'leaf' },
+  { name: 'diary', title: 'Diary', icon: 'book' },
+  { name: 'satsang', title: 'Satsang', icon: 'videocam' },
+  { name: 'profile', title: 'Profile', icon: 'person' },
+] as const;
 
 export default function TabsLayout() {
-  // Android draws edge-to-edge, so the tab bar must clear the system navigation bar.
-  const insets = useSafeAreaInsets();
-  const androidBottom = Platform.OS === 'android' ? insets.bottom : 0;
+  // Clears the iPhone home indicator and the Android navigation bar.
+  const bottom = Math.max(useSafeAreaInsets().bottom, 8);
   return (
     <Tabs
       screenOptions={{
@@ -17,33 +24,33 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: colors.surfaceSecondary,
           borderTopColor: colors.border,
-          height: (Platform.OS === 'ios' ? 84 : 64) + androidBottom,
-          paddingBottom: (Platform.OS === 'ios' ? 24 : 10) + androidBottom,
+          height: 66 + bottom,
+          paddingBottom: bottom,
           paddingTop: 8,
         },
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
+        tabBarAllowFontScaling: false,
       }}
     >
-      <Tabs.Screen name="index" options={{
-        title: 'Home',
-        tabBarIcon: ({ color, size }) => <Ionicons name="home-outline" size={size} color={color} />,
-      }} />
-      <Tabs.Screen name="meditation" options={{
-        title: 'Meditate',
-        tabBarIcon: ({ color, size }) => <Ionicons name="leaf-outline" size={size} color={color} />,
-      }} />
-      <Tabs.Screen name="diary" options={{
-        title: 'Diary',
-        tabBarIcon: ({ color, size }) => <Ionicons name="book-outline" size={size} color={color} />,
-      }} />
-      <Tabs.Screen name="satsang" options={{
-        title: 'Satsang',
-        tabBarIcon: ({ color, size }) => <Ionicons name="videocam-outline" size={size} color={color} />,
-      }} />
-      <Tabs.Screen name="profile" options={{
-        title: 'Profile',
-        tabBarIcon: ({ color, size }) => <Ionicons name="person-outline" size={size} color={color} />,
-      }} />
+      {TABS.map((t) => (
+        <Tabs.Screen
+          key={t.name}
+          name={t.name}
+          options={{
+            title: t.title,
+            tabBarIcon: ({ color, focused }) => (
+              <View style={[styles.icon, focused && styles.iconOn]}>
+                <Ionicons name={focused ? t.icon : `${t.icon}-outline`} size={21} color={color} />
+              </View>
+            ),
+          }}
+        />
+      ))}
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  icon: { width: 52, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  iconOn: { backgroundColor: tints.brandBorder },
+});

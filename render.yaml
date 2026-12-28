@@ -30,6 +30,13 @@ services:
       # Service account key (JSON) that may only send Firebase notifications.
       - key: FCM_SERVICE_ACCOUNT_JSON
         sync: false
+      # Apple Developer key (.p8) for iPhone notifications and Sign in with Apple. Optional until the iOS release.
+      - key: APPLE_TEAM_ID
+        sync: false
+      - key: APPLE_KEY_ID
+        sync: false
+      - key: APPLE_PRIVATE_KEY
+        sync: false
       # Must stay false: true returns login codes in the API response.
       - key: OTP_DEV_MODE
         value: "false"

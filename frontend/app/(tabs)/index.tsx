@@ -1,221 +1,220 @@
-import { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, RefreshControl } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import * as Haptics from 'expo-haptics';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
 import { useAuth } from '@/src/context/AuthContext';
-import { colors, spacing, radius, fonts, shadow } from '@/src/theme';
+import { Card, ListRow, LoadFailed, MoodPicker, PageHeader, PhotoCard, Screen, SectionTitle, Skeletons } from '@/src/components/ui';
+import { useLoad } from '@/src/hooks/use-load';
+import { colors, fonts, radius, spacing, tints, TOUCH } from '@/src/theme';
 
-const MOODS: { key: string; label: string; emoji: string; color: string }[] = [
-  { key: 'happy', label: 'Happy', emoji: '😊', color: '#FFE8B8' },
-  { key: 'calm', label: 'Calm', emoji: '😌', color: '#D9F5E9' },
-  { key: 'grateful', label: 'Grateful', emoji: '🙏', color: '#EEE9FF' },
-  { key: 'reflective', label: 'Reflective', emoji: '🪔', color: '#FEE4E2' },
-  { key: 'blessed', label: 'Blessed', emoji: '✨', color: '#E5E7EB' },
-];
+/** A morning, daytime or evening meditation, changing from day to day. */
+function pickForNow(meditations: any[]) {
+  const hour = new Date().getHours();
+  const category = hour < 11 ? 'focus' : hour < 18 ? 'peace' : 'sleep';
+  const fitting = meditations.filter((m) => m.category === category);
+  const pool = fitting.length ? fitting : meditations;
+  return pool[new Date().getDate() % pool.length];
+}
 
 export default function Home() {
   const { user } = useAuth();
   const router = useRouter();
-  const [meditations, setMeditations] = useState<any[]>([]);
-  const [guru, setGuru] = useState<any | null>(null);
-  const [quote, setQuote] = useState<any | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [savedMood, setSavedMood] = useState<string | null>(null);
+  const [mood, setMood] = useState<string | null>(null);
+  const [stats, setStats] = useState<any>(null);
+  const [live, setLive] = useState<any>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [m, g, q] = await Promise.all([
-        api.get('/meditations'),
-        api.get('/guru/messages'),
-        api.get('/guru/quote-today'),
-      ]);
-      setMeditations(m);
-      setGuru(g?.[0] || null);
-      setQuote(q);
-    } catch {}
-  }, []);
+  const { data, failed, refreshing, refresh, reload } = useLoad(async () => {
+    const [meditations, messages, quote] = await Promise.all([
+      api.get('/meditations'), api.get('/guru/messages'), api.get('/guru/quote-today'),
+    ]);
+    return { meditations, message: messages?.[0], quote };
+  });
 
-  useEffect(() => { load(); }, [load]);
+  // Extras that must not hold up the page; refreshed whenever the user comes back to it.
+  useFocusEffect(useCallback(() => {
+    api.get('/stats/me').then(setStats).catch(() => {});
+    api.get('/live/aathman-current').then((c) => setLive(c?.is_live_now ? c : null)).catch(() => {});
+  }, []));
 
-  const onRefresh = async () => {
-    setRefreshing(true);
-    await load();
-    setRefreshing(false);
+  const pickMood = (key: string) => {
+    setMood(key);
+    api.post('/mood', { mood: key, kind: 'checkin' }).catch(() => {});
   };
 
-  const pickMood = async (m: string) => {
-    Haptics.selectionAsync();
-    setSavedMood(m);
-    try { await api.post('/mood', { mood: m, kind: 'checkin' }); } catch {}
-  };
-
-  const first = (user?.name || 'Seeker').split(' ')[0];
+  const first = (user?.name || 'Seeker').trim().split(' ')[0];
+  const today = data?.meditations.length ? pickForNow(data.meditations) : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface }} testID="home-screen">
-      <SafeAreaView edges={['top']} style={{ backgroundColor: colors.surface }}>
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.greetingSm}>Namaste,</Text>
-            <Text style={styles.greeting}>{first}</Text>
-          </View>
-        </View>
-      </SafeAreaView>
-
-      <ScrollView
-        contentContainerStyle={{ paddingBottom: 40 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.brand} />}
-      >
-        {/* Mood check-in */}
-        <View style={styles.moodCard} testID="mood-checkin-card">
-          <Text style={styles.h3}>How do you feel today?</Text>
-          <View style={styles.moodRow}>
-            {MOODS.map(m => (
-              <Pressable
-                key={m.key}
-                testID={`mood-${m.key}`}
-                onPress={() => pickMood(m.key)}
-                style={[styles.moodItem, { backgroundColor: m.color }, savedMood === m.key && styles.moodItemActive]}
-              >
-                <Text style={styles.moodEmoji}>{m.emoji}</Text>
-                <Text style={styles.moodLabel}>{m.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        {/* Quick actions */}
-        <View style={styles.actionsRow}>
-          <QuickAction icon="meditation" family="mci" label="Meditate" onPress={() => router.push('/meditation-player')} testID="qa-meditate" />
-          <QuickAction icon="hand-left-outline" family="ion" label="Mantra" onPress={() => router.push('/mantra')} testID="qa-mantra" />
-          <QuickAction icon="moon-outline" family="ion" label="Sleep" onPress={() => router.push('/sleep')} testID="qa-sleep" />
-          <QuickAction icon="stats-chart-outline" family="ion" label="Stats" onPress={() => router.push('/stats')} testID="qa-stats" />
-        </View>
-
-        {/* Daily recommendations */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.h2}>Daily Recommendations</Text>
-          <Pressable onPress={() => router.push('/(tabs)/meditation')} testID="see-all-meditations">
-            <Text style={styles.seeAll}>See all</Text>
+    <Screen testID="home-screen">
+      <PageHeader
+        eyebrow="Namaste,"
+        title={first}
+        right={(
+          <Pressable testID="home-avatar" onPress={() => router.push('/(tabs)/profile')} accessibilityRole="button" accessibilityLabel="Your profile" style={styles.avatar}>
+            <Text style={styles.avatarText} allowFontScaling={false}>{first[0].toUpperCase()}</Text>
           </Pressable>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.md, paddingBottom: 4 }}>
-          {meditations.slice(0, 6).map((m: any) => (
-            <Pressable key={m.id} testID={`meditation-card-${m.id}`} onPress={() => router.push({ pathname: '/meditation-player', params: { id: m.id } })} style={styles.recCard}>
-              <Image source={{ uri: m.cover }} style={StyleSheet.absoluteFill as any} contentFit="cover" />
-              <LinearGradient colors={['transparent', 'rgba(16,24,40,0.85)']} style={StyleSheet.absoluteFill as any} />
-              <View style={styles.recCardBody}>
-                <Text numberOfLines={2} style={styles.recTitle}>{m.title}</Text>
-                <View style={styles.recMeta}>
-                  <Ionicons name="time-outline" size={12} color="#fff" />
-                  <Text style={styles.recMetaText}>{m.duration_minutes} min</Text>
+        )}
+      />
+
+      {failed ? <LoadFailed onRetry={reload} /> : !data ? <Skeletons count={3} height={170} /> : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: spacing.xxl }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.brand} colors={[colors.brand]} />}
+        >
+          {live ? (
+            <Pressable testID="home-live" onPress={() => router.push('/(tabs)/satsang')} accessibilityRole="button" style={styles.live}>
+              <View style={styles.liveDot} />
+              <Text style={styles.liveText} numberOfLines={1}>Guruji is live now</Text>
+              <Text style={styles.liveJoin}>Join</Text>
+            </Pressable>
+          ) : null}
+
+          {today ? (
+            <Pressable
+              testID="today-practice"
+              accessibilityRole="button"
+              accessibilityLabel={`Today’s practice: ${today.title}, ${today.duration_minutes} minutes`}
+              onPress={() => router.push({ pathname: '/meditation-player', params: { id: today.id } })}
+              style={({ pressed }) => [styles.hero, pressed && { opacity: 0.95 }]}
+            >
+              <Image source={{ uri: today.cover }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
+              <LinearGradient colors={['rgba(16,24,40,0.05)', 'rgba(16,24,40,0.9)']} style={StyleSheet.absoluteFill} />
+              <Text style={styles.heroTag}>Today’s practice</Text>
+              <View style={styles.heroRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.heroTitle} numberOfLines={2}>{today.title}</Text>
+                  <Text style={styles.heroMeta}>{today.duration_minutes} min</Text>
                 </View>
+                <View style={styles.heroPlay}><Ionicons name="play" size={24} color={colors.onBrand} style={{ marginLeft: 3 }} /></View>
               </View>
             </Pressable>
-          ))}
-        </ScrollView>
+          ) : null}
 
-        {/* Message from Guru */}
-        {guru ? (
-          <Pressable onPress={() => router.push('/guru-messages')} testID="guru-message-card" style={styles.guruCard}>
-            <Image source={{ uri: guru.cover }} style={styles.guruImg} contentFit="cover" />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.guruTag}>Message from Guruji</Text>
-              <Text numberOfLines={2} style={styles.guruTitle}>{guru.title}</Text>
-              <Text numberOfLines={2} style={styles.guruBody}>{guru.body}</Text>
-            </View>
-          </Pressable>
-        ) : null}
-
-        {/* Quote */}
-        {quote ? (
-          <View style={styles.quoteCard} testID="quote-of-day">
-            <Text style={styles.quoteMark}>“</Text>
-            <Text style={styles.quoteText}>{quote.text}</Text>
-            <Text style={styles.quoteAuthor}>— {quote.author}</Text>
+          <View style={styles.actions}>
+            <QuickAction icon="meditation" label="Timer" onPress={() => router.push('/meditation-player')} testID="qa-meditate" />
+            <QuickAction icon="hand-front-left-outline" label="Mantra" onPress={() => router.push('/mantra')} testID="qa-mantra" />
+            <QuickAction icon="weather-night" label="Sleep" onPress={() => router.push('/sleep')} testID="qa-sleep" />
+            <QuickAction icon="comment-question-outline" label="Ask Guruji" onPress={() => router.push('/qa')} testID="qa-ask" />
           </View>
-        ) : null}
 
-        {/* Explore row */}
-        <View style={styles.sectionHeader}><Text style={styles.h2}>Explore</Text></View>
-        <View style={{ paddingHorizontal: spacing.lg, gap: spacing.md }}>
-          <ExploreCard icon="sparkles" label="Aathman Awareness Centre" hint="Courses, wisdom, our community" onPress={() => router.push('/community')} testID="explore-community" />
-          <ExploreCard icon="book" label="Books & Magazines" hint="Brahmatheerth by Guruji Sundar" onPress={() => router.push('/books')} testID="explore-books" />
-          <ExploreCard icon="videocam" label="Weekly Satsang" hint="Live with Guruji" onPress={() => router.push('/(tabs)/satsang')} testID="explore-satsang" />
-          <ExploreCard icon="help-circle" label="Q & A" hint="Ask the Guru" onPress={() => router.push('/qa')} testID="explore-qa" />
-        </View>
-      </ScrollView>
+          <Card style={styles.block} testID="mood-checkin-card">
+            <Text style={styles.cardTitle}>{mood ? 'Thank you for checking in' : 'How do you feel right now?'}</Text>
+            <View style={{ marginTop: spacing.md }}><MoodPicker value={mood} onChange={pickMood} testPrefix="mood" /></View>
+            {mood ? (
+              <Pressable testID="mood-write" onPress={() => router.push({ pathname: '/journal-entry', params: { mood } })} accessibilityRole="button" style={styles.write}>
+                <Ionicons name="create-outline" size={18} color={colors.brandSecondary} />
+                <Text style={styles.writeText}>Write about it in your diary</Text>
+              </Pressable>
+            ) : null}
+          </Card>
+
+          {stats ? (
+            <Pressable testID="home-progress" onPress={() => router.push('/stats')} accessibilityRole="button" style={({ pressed }) => [styles.progress, pressed && { opacity: 0.8 }]}>
+              <Figure value={stats.streak} label={stats.streak === 1 ? 'day streak' : 'days streak'} />
+              <Figure value={stats.total_minutes} label="minutes" />
+              <Figure value={stats.mantra_count} label="chants" />
+              <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+            </Pressable>
+          ) : null}
+
+          {data.message ? (
+            <Pressable testID="guru-message-card" onPress={() => router.push('/guru-messages')} accessibilityRole="button" style={({ pressed }) => [styles.guru, pressed && { opacity: 0.95 }]}>
+              <View style={styles.guruHead}>
+                <Image source={{ uri: data.message.cover }} style={styles.guruImg} contentFit="cover" contentPosition="top" />
+                <Text style={styles.guruTag}>Message from Guruji</Text>
+                <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.7)" />
+              </View>
+              <Text numberOfLines={2} style={styles.guruTitle}>{data.message.title}</Text>
+              <Text numberOfLines={3} style={styles.guruBody}>{data.message.body}</Text>
+            </Pressable>
+          ) : null}
+
+          <SectionTitle title="More to practise" action="See all" onAction={() => router.push('/(tabs)/meditation')} testID="see-all-meditations" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.md }}>
+            {data.meditations.filter((m: any) => m.id !== today?.id).map((m: any) => (
+              <PhotoCard
+                key={m.id}
+                testID={`meditation-card-${m.id}`}
+                cover={m.cover}
+                title={m.title}
+                minutes={m.duration_minutes}
+                onPress={() => router.push({ pathname: '/meditation-player', params: { id: m.id } })}
+                style={{ width: 156, height: 180 }}
+              />
+            ))}
+          </ScrollView>
+
+          {data.quote ? (
+            <View style={styles.quote} testID="quote-of-day">
+              <Text style={styles.quoteText}>“{data.quote.text}”</Text>
+              <Text style={styles.quoteBy}>{data.quote.author}</Text>
+            </View>
+          ) : null}
+
+          <SectionTitle title="Explore" />
+          <Card style={{ marginHorizontal: spacing.lg, paddingVertical: 4 }}>
+            <ListRow icon="sparkles" tint={tints.violet} label="Aathman Awareness Centre" hint={Platform.OS === 'ios' ? 'Articles and community' : 'Courses, articles and community'} onPress={() => router.push('/community')} testID="explore-community" />
+            <ListRow icon="library" tint={tints.brand} label="Books & Magazines" hint="Brahmatheerth by Guruji Sundar" onPress={() => router.push('/books')} testID="explore-books" last />
+          </Card>
+        </ScrollView>
+      )}
+    </Screen>
+  );
+}
+
+function QuickAction({ icon, label, onPress, testID }: { icon: any; label: string; onPress: () => void; testID: string }) {
+  return (
+    <Pressable testID={testID} onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}>
+      <View style={styles.actionIcon}><MaterialCommunityIcons name={icon} size={26} color={colors.onSurface} /></View>
+      <Text style={styles.actionLabel} numberOfLines={1} maxFontSizeMultiplier={1.2}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function Figure({ value, label }: { value: number; label: string }) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Text style={styles.figure} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+      <Text style={styles.figureLabel} numberOfLines={1}>{label}</Text>
     </View>
   );
 }
 
-function QuickAction({ icon, family = 'ion', label, onPress, testID }: { icon: any; family?: 'ion' | 'mci'; label: string; onPress: () => void; testID: string }) {
-  return (
-    <Pressable testID={testID} onPress={onPress} style={styles.qa}>
-      <View style={styles.qaIcon}>
-        {family === 'mci' ? (
-          <MaterialCommunityIcons name={icon} size={24} color={colors.onSurface} />
-        ) : (
-          <Ionicons name={icon} size={22} color={colors.onSurface} />
-        )}
-      </View>
-      <Text style={styles.qaLabel}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function ExploreCard({ icon, label, hint, onPress, testID }: { icon: any; label: string; hint: string; onPress: () => void; testID: string }) {
-  return (
-    <Pressable testID={testID} onPress={onPress} style={styles.explore}>
-      <View style={styles.exploreIcon}><Ionicons name={icon} size={22} color={colors.brandSecondary} /></View>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.exploreLabel}>{label}</Text>
-        <Text style={styles.exploreHint}>{hint}</Text>
-      </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.muted} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
-  greetingSm: { color: colors.muted, fontSize: 13 },
-  greeting: { fontFamily: fonts.display, fontSize: 28, color: colors.onSurface, fontWeight: '700' },
-  moodCard: { marginHorizontal: spacing.lg, marginTop: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
-  h3: { fontSize: 16, fontWeight: '600', color: colors.onSurface },
-  h2: { fontFamily: fonts.display, fontSize: 22, fontWeight: '700', color: colors.onSurface },
-  moodRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.md },
-  moodItem: { flex: 1, marginHorizontal: 3, paddingVertical: 10, borderRadius: radius.md, alignItems: 'center', borderWidth: 2, borderColor: 'transparent' },
-  moodItemActive: { borderColor: colors.brand },
-  moodEmoji: { fontSize: 24 },
-  moodLabel: { fontSize: 11, color: colors.mutedStrong, marginTop: 2, fontWeight: '600' },
-  actionsRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: spacing.lg, marginTop: spacing.md },
-  qa: { alignItems: 'center', flex: 1 },
-  qaIcon: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  qaLabel: { fontSize: 12, marginTop: 6, color: colors.mutedStrong, fontWeight: '600' },
-  sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.lg, marginTop: spacing.xl, marginBottom: spacing.md },
-  seeAll: { color: colors.brandSecondary, fontWeight: '600', fontSize: 13 },
-  recCard: { width: 180, height: 220, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: '#000' },
-  recCardBody: { flex: 1, justifyContent: 'flex-end', padding: spacing.md },
-  recTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  recMeta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
-  recMetaText: { color: '#fff', fontSize: 12 },
-  guruCard: { flexDirection: 'row', gap: spacing.md, marginHorizontal: spacing.lg, marginTop: spacing.lg, padding: spacing.md, borderRadius: radius.lg, backgroundColor: '#101828', ...shadow.soft },
-  guruImg: { width: 72, height: 72, borderRadius: radius.md },
-  guruTag: { color: colors.brand, fontSize: 11, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' },
-  guruTitle: { color: '#fff', fontSize: 15, fontWeight: '700', marginTop: 2 },
-  guruBody: { color: '#C7CCD9', fontSize: 12, marginTop: 4, lineHeight: 18 },
-  quoteCard: { marginHorizontal: spacing.lg, marginTop: spacing.lg, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: '#FFF6E1', borderWidth: 1, borderColor: '#FFE8B8' },
-  quoteMark: { fontFamily: fonts.display, fontSize: 48, color: colors.brand, lineHeight: 48, marginBottom: -8 },
-  quoteText: { fontFamily: fonts.display, fontSize: 20, color: colors.onSurface, lineHeight: 28, fontStyle: 'italic' },
-  quoteAuthor: { marginTop: spacing.sm, color: colors.mutedStrong, fontSize: 13, fontWeight: '600' },
-  explore: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, backgroundColor: colors.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
-  exploreIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EEE9FF', alignItems: 'center', justifyContent: 'center' },
-  exploreLabel: { fontSize: 15, fontWeight: '700', color: colors.onSurface },
-  exploreHint: { fontSize: 12, color: colors.muted, marginTop: 2 },
+  avatar: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 18, fontWeight: '700', color: colors.onBrand },
+  live: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 52, marginHorizontal: spacing.lg, marginBottom: spacing.md, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: tints.rose },
+  liveDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.error },
+  liveText: { flex: 1, fontSize: 15, fontWeight: '700', color: colors.onSurface },
+  liveJoin: { fontSize: 15, fontWeight: '700', color: colors.error },
+  hero: { height: 230, marginHorizontal: spacing.lg, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceInverse, padding: 20, justifyContent: 'space-between' },
+  heroTag: { alignSelf: 'flex-start', overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.92)', color: colors.onSurface, fontSize: 13, fontWeight: '700', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
+  heroRow: { flexDirection: 'row', alignItems: 'flex-end', gap: spacing.md },
+  heroTitle: { fontFamily: fonts.display, color: '#FFFFFF', fontSize: 26, lineHeight: 32, fontWeight: '700' },
+  heroMeta: { color: 'rgba(255,255,255,0.88)', fontSize: 15, marginTop: 4 },
+  heroPlay: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', paddingHorizontal: spacing.md, marginTop: spacing.lg },
+  action: { flex: 1, alignItems: 'center' },
+  actionIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  actionLabel: { fontSize: 13, fontWeight: '600', color: colors.mutedStrong, marginTop: spacing.sm },
+  block: { marginHorizontal: spacing.lg, marginTop: spacing.lg },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: colors.onSurface },
+  write: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, minHeight: TOUCH, marginTop: spacing.sm },
+  writeText: { fontSize: 15, fontWeight: '700', color: colors.brandSecondary },
+  progress: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginHorizontal: spacing.lg, marginTop: spacing.md, padding: spacing.md, borderRadius: radius.lg, backgroundColor: tints.green },
+  figure: { fontFamily: fonts.display, fontSize: 24, fontWeight: '700', color: colors.onSurface },
+  figureLabel: { fontSize: 13, color: colors.mutedStrong },
+  guru: { marginHorizontal: spacing.lg, marginTop: spacing.md, padding: 20, borderRadius: radius.lg, backgroundColor: colors.surfaceInverse },
+  guruHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  guruImg: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.mutedStrong },
+  guruTag: { flex: 1, color: colors.brand, fontSize: 14, fontWeight: '700' },
+  guruTitle: { fontFamily: fonts.display, color: '#FFFFFF', fontSize: 22, lineHeight: 28, fontWeight: '700', marginTop: spacing.md },
+  guruBody: { color: 'rgba(255,255,255,0.8)', fontSize: 15, lineHeight: 23, marginTop: 6 },
+  quote: { marginHorizontal: spacing.lg, marginTop: spacing.xl, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: tints.brand, borderWidth: 1, borderColor: tints.brandBorder },
+  quoteText: { fontFamily: fonts.display, fontSize: 20, lineHeight: 30, fontStyle: 'italic', color: colors.onSurface, textAlign: 'center' },
+  quoteBy: { fontSize: 14, fontWeight: '600', color: colors.mutedStrong, textAlign: 'center', marginTop: 12 },
 });
