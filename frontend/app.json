@@ -2,7 +2,7 @@
   "expo": {
     "name": "I Tat Sat",
     "slug": "frontend",
-    "version": "1.0.8",
+    "version": "1.0.9",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -20,7 +20,7 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.itatsat.app",
-      "versionCode": 109
+      "versionCode": 110
     },
     "web": {
       "bundler": "metro",
