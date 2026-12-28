@@ -17,6 +17,8 @@ import uuid
 from datetime import datetime, timezone, timedelta
 import jwt as pyjwt
 
+from push import FcmSender, load_service_account
+
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
@@ -47,8 +49,8 @@ FIREBASE_PROJECT_ID = os.environ.get('FIREBASE_PROJECT_ID', '')
 FIREBASE_WEB_API_KEY = os.environ.get('FIREBASE_WEB_API_KEY', '')
 FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
 
-EMERGENT_PUSH_KEY = os.environ.get('EMERGENT_PUSH_KEY', 'placeholder')
-EMERGENT_PUSH_BASE_URL = 'https://integrations.emergentagent.com'
+# Service account key (JSON) allowed to send Firebase notifications. Secret; push is off without it.
+fcm = FcmSender(load_service_account(os.environ.get('FCM_SERVICE_ACCOUNT_JSON', '')))
 
 app = FastAPI(title="Aathman API")
 api = APIRouter(prefix="/api")
@@ -950,7 +952,7 @@ async def verify_order(body: VerifyPaymentBody, user: dict = Depends(get_current
 async def delete_account(user: dict = Depends(get_current_user)):
     """Permanently delete the signed-in user's account and personal data (Google Play requirement)."""
     uid = user["id"]
-    for coll in (db.diary, db.moods, db.sessions, db.mantras, db.live_attend, db.orders, db.qa):
+    for coll in (db.diary, db.moods, db.sessions, db.mantras, db.live_attend, db.orders, db.qa, db.push_devices):
         await coll.delete_many({"user_id": uid})
     if user.get("identifier"):
         await db.otps.delete_many({"identifier": user["identifier"]})
@@ -1174,8 +1176,10 @@ async def admin_qa_reply(qa_id: str, body: QaReplyBody, admin: dict = Depends(re
         recipients = [entry["user_id"]] if entry.get("user_id") and entry["user_id"] != "seed" else []
         if recipients:
             await send_push(
-                recipients=recipients,
-                data={"title": "Guruji answered your question 🙏", "message": (body.answer or "")[:120], "action_url": "/qa"},
+                title="Guruji answered your question 🙏",
+                message=(body.answer or "")[:120],
+                action_url="/qa",
+                user_ids=recipients,
             )
     except Exception as e:
         logger.warning(f"Push (qa reply) failed: {e}")
@@ -1199,48 +1203,27 @@ async def admin_publish_guru(body: GuruMessageBody, admin: dict = Depends(requir
         "published_at": now_utc(),
     }
     await db.guru_messages.insert_one(doc.copy())
-    # Broadcast push to all registered users (chunk 100)
-    all_ids = [u["id"] async for u in db.users.find({}, {"id": 1, "_id": 0})]
     sent = 0
-    for i in range(0, len(all_ids), 100):
-        chunk = all_ids[i:i + 100]
-        try:
-            await send_push(
-                recipients=chunk,
-                data={
-                    "title": f"Message from Guruji: {body.title}",
-                    "message": (body.body or "")[:140],
-                    "action_url": "/guru-messages",
-                },
-                idempotency_key=f"guru-{doc['id']}-{i}",
-            )
-            sent += len(chunk)
-        except Exception as e:
-            logger.warning(f"Push broadcast chunk {i} failed: {e}")
-    doc["published_at"] = iso(doc["published_at"])
-    return {"ok": True, "message": doc, "push_sent_to": sent}
-
-
-# --- Push relay ---
-_push_client: Optional[Any] = None
-
-
-def _push_http():
-    global _push_client
-    if _push_client is None:
-        import httpx as _h
-        _push_client = _h.AsyncClient(
-            base_url=EMERGENT_PUSH_BASE_URL,
-            headers={"X-Push-Key": EMERGENT_PUSH_KEY},
-            timeout=10.0,
+    try:
+        sent = await send_push(
+            title=f"Message from Guruji: {body.title}",
+            message=(body.body or "")[:140],
+            action_url="/guru-messages",
         )
-    return _push_client
+    except Exception as e:
+        logger.warning(f"Push broadcast failed: {e}")
+    doc["published_at"] = iso(doc["published_at"])
+    return {"ok": True, "message": doc, "push_sent_to": sent, "push_enabled": fcm.enabled}
 
 
-class RegisterPushBody(BaseModel):
+# --- Push notifications ---
+class PushDeviceBody(BaseModel):
+    device_token: str = Field(min_length=1, max_length=4096)
+
+
+class RegisterPushBody(PushDeviceBody):
     user_id: str
     platform: str
-    device_token: str
 
 
 @api.post("/register-push", status_code=201)
@@ -1248,43 +1231,39 @@ async def register_push(body: RegisterPushBody, user: dict = Depends(get_current
     # A user can only register a push token for their own account
     if body.user_id != user["id"]:
         raise HTTPException(403, "user_id mismatch")
-    if EMERGENT_PUSH_KEY == "placeholder":
-        # Preview mode — accept silently so client flow works during development
-        return {"status": "registered", "mode": "preview"}
-    try:
-        resp = await _push_http().post("/api/v1/push/users/register", json=body.model_dump())
-        if resp.status_code == 401:
-            raise HTTPException(500, "EMERGENT_PUSH_KEY missing or invalid")
-        if resp.status_code >= 500:
-            raise HTTPException(502, "Push provider unavailable")
-        resp.raise_for_status()
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f"register-push relay failed: {e}")
-        raise HTTPException(502, "Push provider unavailable")
-    return {"status": "registered"}
+    # Keyed by token, so a shared phone only gets notifications for whoever signed in last.
+    await db.push_devices.update_one(
+        {"token": body.device_token},
+        {"$set": {
+            "user_id": user["id"],
+            # iPhones report an Apple token, which Firebase cannot send to directly.
+            "kind": "fcm_token" if body.platform == "android" else "apns_token",
+            "updated_at": now_utc(),
+        }},
+        upsert=True,
+    )
+    return {"status": "registered", "mode": "live" if fcm.enabled else "preview"}
 
 
-async def send_push(recipients: list, data: dict, idempotency_key: Optional[str] = None) -> None:
-    if EMERGENT_PUSH_KEY == "placeholder":
-        logger.info(f"[PREVIEW] would push to {len(recipients)} recipients: {data.get('title')}")
-        return
-    if not recipients:
-        return
-    if len(recipients) > 100:
-        raise ValueError("max 100 recipients per /trigger call; chunk before sending")
-    if "title" not in data or "message" not in data:
-        raise ValueError("data must include title and message")
-    payload: dict = {"recipients": recipients, "data": data}
-    if idempotency_key:
-        payload["$idempotency_key"] = idempotency_key
-    resp = await _push_http().post("/api/v1/push/trigger", json=payload)
-    if resp.status_code == 401:
-        raise HTTPException(500, "EMERGENT_PUSH_KEY missing or invalid")
-    if resp.status_code >= 500:
-        raise HTTPException(502, "Push provider unavailable")
-    resp.raise_for_status()
+@api.post("/unregister-push")
+async def unregister_push(body: PushDeviceBody, user: dict = Depends(get_current_user)):
+    await db.push_devices.delete_one({"token": body.device_token, "user_id": user["id"]})
+    return {"ok": True}
+
+
+async def send_push(title: str, message: str, action_url: str, user_ids: Optional[list] = None) -> int:
+    """Notify the phones of the given users, or everyone if user_ids is None. Returns how many were sent."""
+    query: dict = {"kind": "fcm_token"}
+    if user_ids is not None:
+        query["user_id"] = {"$in": user_ids}
+    tokens = [d["token"] async for d in db.push_devices.find(query, {"token": 1, "_id": 0})]
+    if not fcm.enabled:
+        logger.info(f"[PREVIEW] would push to {len(tokens)} phones: {title}")
+        return 0
+    sent, gone = await fcm.send(tokens, title, message, action_url)
+    if gone:
+        await db.push_devices.delete_many({"token": {"$in": gone}})
+    return sent
 
 
 # ------------ Root ------------
@@ -1486,6 +1465,8 @@ async def on_startup():
         {"url": {"$regex": "actions\\.google\\.com|freesound\\.org"}},
     ]}) > 0:
         await db.music.delete_many({})
+    await db.push_devices.create_index("token", unique=True)
+    await db.push_devices.create_index("user_id")
     await seed_data()
     # Migration: force-update Guruji-related covers to the new uploaded image
     await db.guru_messages.update_many({"author": "Guruji Sundar"}, {"$set": {"cover": GURUJI_IMAGE}})

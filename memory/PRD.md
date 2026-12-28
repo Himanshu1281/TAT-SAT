@@ -114,9 +114,13 @@ See `/app/memory/test_credentials.md` — DEV OTP is returned inline in the `/ap
 ## Push Notifications
 - `expo-notifications` on client (`app/_layout.tsx` sets handler, Android channel, and handles warm + cold-start taps).
 - Register endpoint `POST /api/register-push` (JWT protected, enforces `body.user_id == current_user.id`).
-- Guru-message publish and Q&A reply both call `send_push` via Emergent Push (SuprSend relay). Backend degrades gracefully to `[PREVIEW]` log in dev (when `EMERGENT_PUSH_KEY=placeholder`).
+- `POST /api/unregister-push` removes the phone on logout; `DELETE /api/account` removes all of the user's phones.
+- Phones are stored in `db.push_devices` (one row per token, `kind` = `fcm_token` or `apns_token`).
+- Guru-message publish (everyone) and Q&A reply (the asker) call `send_push`, which sends through Firebase Cloud Messaging HTTP v1 (`backend/push.py`). Phones Firebase reports as gone are deleted.
+- `FCM_SERVICE_ACCOUNT_JSON` (secret, set in Render) is a service account key with only the "Firebase Cloud Messaging API Admin" role. Without it nothing is sent; the server logs `[PREVIEW]`.
 - Deep-link on tap: `data.action_url` → `router.push` (routes: `/qa`, `/guru-messages`).
-- **Requires production build** + `google-services.json` (Android) + APNs cert (iOS) for real delivery; will not work in Expo Go.
+- Android builds need `frontend/google-services.json` (Firebase console → Project settings → Android app); it is gitignored. Does not work in Expo Go. iPhone delivery is not set up.
+- Firebase is replacing registration tokens with installation IDs (`fid`). `kind` exists so both can be stored during a later switch.
 
 ## Deferred / Future
 - Real SendGrid email delivery (drop-in when user provides API key)

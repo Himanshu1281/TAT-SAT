@@ -27,6 +27,9 @@ services:
         value: i-tat-sat-e690d
       - key: FIREBASE_WEB_API_KEY
         sync: false
+      # Service account key (JSON) that may only send Firebase notifications.
+      - key: FCM_SERVICE_ACCOUNT_JSON
+        sync: false
       # Must stay false: true returns login codes in the API response.
       - key: OTP_DEV_MODE
         value: "false"

@@ -14,8 +14,22 @@ async function registerForPush(userId: string) {
       user_id: userId,
       platform: Platform.OS,
       device_token: tokenResp.data,
-    });
+    }, { repeatable: true });
   } catch { /* silent — push is best-effort */ }
+}
+
+/** Stops notifications for this account on this phone. Gives up quickly so it cannot hold up logging out. */
+async function unregisterFromPush() {
+  if (Platform.OS === 'web') return;
+  const unregister = async () => {
+    try {
+      const { status } = await Notifications.getPermissionsAsync();
+      if (status !== 'granted') return;
+      const tokenResp = await Notifications.getDevicePushTokenAsync();
+      await api.post('/unregister-push', { device_token: tokenResp.data }, { repeatable: true });
+    } catch { /* silent — push is best-effort */ }
+  };
+  await Promise.race([unregister(), new Promise((resolve) => setTimeout(resolve, 4000))]);
 }
 
 type User = {
@@ -96,6 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
+    await unregisterFromPush();
     await signOutGoogle();
     await setToken(null);
     setUser(null);

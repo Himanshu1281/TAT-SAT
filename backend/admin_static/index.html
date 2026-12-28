@@ -357,7 +357,9 @@ $('guru-form').onsubmit = async (ev) => {
   $('guru-status').textContent = '';
   try {
     const res = await apiFetch('/admin/guru-messages', { method: 'POST', body: JSON.stringify({ title, body, cover }) });
-    toast(`Published · push sent to ${res.push_sent_to} users`);
+    toast(res.push_enabled
+      ? `Published · notification sent to ${res.push_sent_to} phone${res.push_sent_to === 1 ? '' : 's'}`
+      : 'Published · notifications are not set up on the server yet');
     $('guru-title').value = ''; $('guru-body').value = ''; $('guru-cover').value = '';
     loadGuru();
   } catch (e) { toast(e.message); $('guru-status').textContent = e.message; }
