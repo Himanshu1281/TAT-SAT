@@ -4,11 +4,13 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/src/context/AuthContext';
+import { useSlow } from '@/src/hooks/use-slow';
 import { colors, spacing, fonts } from '@/src/theme';
 
 export default function Splash() {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const slow = useSlow(loading);
 
   useEffect(() => {
     if (loading) return;
@@ -37,6 +39,7 @@ export default function Splash() {
         <Text style={styles.title}>I TAT SAT</Text>
         <Text style={styles.subtitle}>Awaken Within</Text>
         <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.brand} />
+        {slow ? <Text style={styles.wait}>Connecting... this can take up to a minute.</Text> : null}
       </View>
     </View>
   );
@@ -49,4 +52,5 @@ const styles = StyleSheet.create({
   logo: { width: '100%', height: '100%' },
   title: { fontFamily: fonts.display, fontSize: 40, fontWeight: '700', color: colors.onSurface, letterSpacing: 8 },
   subtitle: { fontSize: 14, color: colors.muted, marginTop: spacing.sm, letterSpacing: 2 },
+  wait: { fontSize: 13, color: colors.muted, marginTop: spacing.md },
 });

@@ -4,13 +4,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/src/context/AuthContext';
+import { useSlow } from '@/src/hooks/use-slow';
 import { colors, spacing, radius, fonts } from '@/src/theme';
 
 export default function Login() {
   const router = useRouter();
   const { user, signInWithGoogle } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const slow = useSlow(connecting);
 
   // On some Android devices the Google redirect arrives via the deep-link listener
   // instead of the auth-session result, so leave this screen once a user is set.
@@ -23,13 +26,14 @@ export default function Login() {
     setError(null);
     setLoading(true);
     try {
-      const res = await signInWithGoogle();
+      const res = await signInWithGoogle(() => setConnecting(true));
       // On web, redirect happens via window.location — nothing else to do here.
       // Navigation happens in the effect above once the user is set.
       if (!res) return;
     } catch (e: any) {
       setError(e?.message || 'Google sign-in failed. Please try again.');
     } finally {
+      setConnecting(false);
       setLoading(false);
     }
   };
@@ -64,6 +68,7 @@ export default function Login() {
             )}
           </Pressable>
 
+          {slow ? <Text style={styles.wait} testID="login-wait">Connecting... this can take up to a minute.</Text> : null}
           {error ? <Text style={styles.error} testID="login-error">{error}</Text> : null}
 
           <Text style={styles.tos}>By continuing, you agree to I Tat Sat&apos;s Terms &amp; <Text testID="privacy-link" style={{ textDecorationLine: 'underline' }} onPress={() => Linking.openURL('https://itatsat.com/#privacy')}>Privacy Policy</Text>.</Text>
@@ -97,5 +102,6 @@ const styles = StyleSheet.create({
   },
   ctaText: { color: colors.onBrand, fontWeight: '700', fontSize: 16, letterSpacing: 0.3 },
   error: { color: colors.error, marginTop: spacing.md, fontSize: 13, textAlign: 'center' },
+  wait: { color: colors.muted, marginTop: spacing.md, fontSize: 13, textAlign: 'center' },
   tos: { textAlign: 'center', color: colors.muted, fontSize: 12, marginTop: spacing.md },
 });

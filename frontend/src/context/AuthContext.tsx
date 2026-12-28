@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
-import { api, loadToken, setToken } from '../api/client';
+import { api, loadToken, setToken, wakeServer } from '../api/client';
 import { getFirebaseIdToken, signOutGoogle } from '../googleAuth';
 
 async function registerForPush(userId: string) {
@@ -37,7 +37,8 @@ type User = {
 type Ctx = {
   user: User | null;
   loading: boolean;
-  signInWithGoogle: () => Promise<{ is_new: boolean } | null>;
+  /** `onConnecting` runs once Google is done and our server is being contacted. */
+  signInWithGoogle: (onConnecting?: () => void) => Promise<{ is_new: boolean } | null>;
   updateProfile: (u: Partial<User>) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -63,6 +64,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Wake the server as soon as the app is opened, so it is ready by the time it is needed.
+  useEffect(() => {
+    wakeServer();
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') wakeServer(); });
+    return () => sub.remove();
+  }, []);
+
   useEffect(() => {
     (async () => {
       await refresh();
@@ -70,10 +78,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [refresh]);
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (onConnecting?: () => void) => {
     const idToken = await getFirebaseIdToken();
     if (!idToken) return null;
-    const res = await api.post('/auth/firebase', { id_token: idToken });
+    onConnecting?.();
+    const res = await api.post('/auth/firebase', { id_token: idToken }, { repeatable: true });
     await setToken(res.token);
     if (res.user?.id) registerForPush(res.user.id);
     setUser(res.user);
