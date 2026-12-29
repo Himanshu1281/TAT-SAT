@@ -846,6 +846,14 @@ async def _find_newest_video(http) -> Optional[tuple]:
     """(video id, title) of the channel's newest full-length video, or None if YouTube will not say.
 
     YouTube's feeds answer with an error much of the time, so the channel's own page is the fallback."""
+    try:
+        return await _look_for_newest_video(http)
+    except Exception as e:
+        logger.info(f"newest video lookup failed: {e}")
+        return None
+
+
+async def _look_for_newest_video(http) -> Optional[tuple]:
     import re as _re
     for query in (f"channel_id={AATHMAN_YOUTUBE_CHANNEL_ID}", f"playlist_id=UULF{AATHMAN_YOUTUBE_CHANNEL_ID[2:]}"):
         reply = await http.get(f"https://www.youtube.com/feeds/videos.xml?{query}")
@@ -858,6 +866,23 @@ async def _find_newest_video(http) -> Optional[tuple]:
         return None
     about = await http.get(f"https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v={video.group(1)}")
     return video.group(1), about.json().get("title") if about.status_code == 200 else None
+
+
+async def _remember_newest(found: Optional[tuple]) -> Optional[tuple]:
+    """Stores the newest video, or returns the stored one when YouTube gave none.
+
+    Kept in the database because the free server forgets everything whenever it goes to sleep."""
+    try:
+        if found:
+            await db.app_state.update_one(
+                {"_id": "newest_video"}, {"$set": {"video_id": found[0], "title": found[1]}}, upsert=True
+            )
+            return found
+        stored = await db.app_state.find_one({"_id": "newest_video"})
+        return (stored["video_id"], stored["title"]) if stored else None
+    except Exception as e:
+        logger.info(f"newest video not remembered: {e}")
+        return found
 
 
 # Cached scraping of the channel's /live page — refreshes at most once every 60s
@@ -900,6 +925,7 @@ async def _scrape_aathman_live() -> dict:
             "thumbnail": None,
             "channel_id": AATHMAN_YOUTUBE_CHANNEL_ID,
         }
+        newest = None
         try:
             async with _httpx.AsyncClient(
                 timeout=8,
@@ -938,16 +964,16 @@ async def _scrape_aathman_live() -> dict:
             if t:
                 result["title"] = t.group(1)
             # With nobody live, that page shows a stream that was planned but never took place
-            if not result["is_live_now"]:
-                newest = _LIVE_CACHE["newest"] = newest or _LIVE_CACHE.get("newest")
-                if newest:
-                    result["video_id"], result["title"] = newest
-                elif '"isUpcoming":true' in html:
-                    result["video_id"] = result["title"] = None
-            if result["video_id"]:
-                result["thumbnail"] = f"https://i.ytimg.com/vi/{result['video_id']}/hqdefault.jpg"
+            if not result["is_live_now"] and '"isUpcoming":true' in html:
+                result["video_id"] = result["title"] = None
         except Exception as e:
             logger.info(f"scrape live failed: {e}")
+        if not result["is_live_now"]:
+            newest = await _remember_newest(newest)
+            if newest:
+                result["video_id"], result["title"] = newest
+        if result["video_id"]:
+            result["thumbnail"] = f"https://i.ytimg.com/vi/{result['video_id']}/hqdefault.jpg"
         _LIVE_CACHE["data"] = result
         _LIVE_CACHE["at"] = _t.monotonic()
         return result
