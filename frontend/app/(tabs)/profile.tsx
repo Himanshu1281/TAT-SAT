@@ -8,6 +8,7 @@ import { useAuth } from '@/src/context/AuthContext';
 import { Card, IconButton, ListRow, PageHeader, Screen, SectionTitle } from '@/src/components/ui';
 import { confirm } from '@/src/confirm';
 import { colors, fonts, radius, spacing, tints } from '@/src/theme';
+import { APP_VERSION } from '@/src/version';
 
 const PRIVACY_URL = 'https://itatsat.com/#privacy';
 
@@ -95,6 +96,7 @@ export default function ProfileTab() {
           <ListRow icon="log-out-outline" tint={tints.grey} label="Sign out" onPress={signOut} testID="logout-btn" />
           <ListRow icon="trash-outline" tint={tints.rose} tone={colors.error} label="Delete account" hint="Removes your account and all your data" onPress={deleteAccount} testID="delete-account-btn" last />
         </Card>
+        <Text style={styles.version} testID="app-version">I Tat Sat · Version {APP_VERSION}</Text>
       </ScrollView>
     </Screen>
   );
@@ -111,6 +113,7 @@ function Stat({ icon, label, value, tint, testID }: { icon: any; label: string; 
 }
 
 const styles = StyleSheet.create({
+  version: { textAlign: 'center', fontSize: 13, color: colors.muted, marginTop: spacing.lg },
   person: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.lg },
   avatar: { width: 68, height: 68, borderRadius: 34, backgroundColor: colors.brand, alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: colors.onBrand, fontWeight: '700', fontSize: 24 },

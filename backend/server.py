@@ -800,6 +800,48 @@ async def aathman_channel():
     }
 
 
+# ------------ App updates ------------
+APP_ID = "com.itatsat.app"
+_STORES = {
+    "android": f"https://play.google.com/store/apps/details?id={APP_ID}&hl=en&gl=IN",
+    "ios": f"https://itunes.apple.com/lookup?bundleId={APP_ID}&country=in",
+}
+_VERSION_CACHE: dict = {}  # platform -> (time to look again, answer)
+
+
+async def _store_version(platform: str) -> dict:
+    """The version people can download now, and where. `latest` is None if the store will not say."""
+    import re
+    import httpx
+    answer = {"latest": None, "url": _STORES["android"].split("&")[0] if platform == "android" else None}
+    async with httpx.AsyncClient(timeout=10, follow_redirects=True) as http:
+        reply = await http.get(_STORES[platform])
+    reply.raise_for_status()
+    if platform == "android":
+        # Google has no official lookup; this is where its page keeps the version
+        found = re.search(r'\[\[\["(\d+(?:\.\d+)+)"\]\]', reply.text)
+        answer["latest"] = found.group(1) if found else None
+    elif reply.json().get("results"):
+        app_info = reply.json()["results"][0]
+        answer.update(latest=app_info.get("version"), url=app_info.get("trackViewUrl"))
+    return answer
+
+
+@api.get("/app-version")
+async def app_version(platform: Literal["android", "ios"] = "android"):
+    import time
+    look_again, answer = _VERSION_CACHE.get(platform, (0.0, None))
+    if answer is None or time.monotonic() >= look_again:
+        keep = 3600
+        try:
+            answer = await _store_version(platform)
+        except Exception as e:
+            logger.info(f"store version lookup failed: {e}")
+            answer, keep = answer or {"latest": None, "url": None}, 300
+        _VERSION_CACHE[platform] = (time.monotonic() + keep, answer)
+    return answer
+
+
 async def _find_newest_video(http) -> Optional[tuple]:
     """(video id, title) of the channel's newest full-length video, or None if YouTube will not say.
 
