@@ -55,7 +55,7 @@ export default function Splash() {
       <Animated.View style={[StyleSheet.absoluteFill, styles.center, { opacity: appear }]}>
         <Mala onDone={done} />
       </Animated.View>
-      <BuiltInImage source={require('../assets/images/splash-image.png')} style={styles.logo} resizeMode="contain" fadeDuration={0} />
+      <BuiltInImage source={require('../assets/images/splash-logo.webp')} style={styles.logo} resizeMode="contain" fadeDuration={0} />
       {slow ? <Text style={styles.wait}>Connecting… this can take up to a minute.</Text> : null}
     </View>
   );

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { api } from '@/src/api/client';
 import { Card, Chips, LoadFailed, Notice, Screen, SectionTitle, Segmented, Skeletons, TopBar } from '@/src/components/ui';
 import { useAuth } from '@/src/context/AuthContext';

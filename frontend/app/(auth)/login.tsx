@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import { AppleButton } from '@/src/components/AppleButton';
 import { Screen, TopBar } from '@/src/components/ui';
@@ -45,7 +45,7 @@ export default function Login() {
       <TopBar backID="login-back-btn" onBack={() => (router.canGoBack() ? router.back() : router.replace('/onboarding'))} />
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         <View style={styles.welcome}>
-          <Image source={require('../../assets/images/icon.png')} style={styles.logo} accessibilityLabel="I Tat Sat" />
+          <Image source={require('../../assets/images/logo.webp')} style={styles.logo} accessibilityLabel="I Tat Sat" />
           <Text style={styles.title} accessibilityRole="header">Namaste</Text>
           <Text style={styles.subtitle}>Sign in to keep your diary, progress and questions safe.</Text>
         </View>

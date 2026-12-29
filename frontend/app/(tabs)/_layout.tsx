@@ -1,6 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import { Redirect, Tabs } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { UpdatePrompt } from '@/src/components/UpdatePrompt';
 import { useAuth } from '@/src/context/AuthContext';

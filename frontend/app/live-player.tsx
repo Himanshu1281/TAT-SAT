@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Platform, StyleSheet, Text, useWindowDimens
 import { StatusBar } from 'expo-status-bar';
 import { WebView } from 'react-native-webview';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { api } from '@/src/api/client';
 import { IconButton, Segmented, TopBar } from '@/src/components/ui';

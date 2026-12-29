@@ -2,11 +2,12 @@ import { useCallback, useState } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api, record } from '@/src/api/client';
 import { useAuth } from '@/src/context/AuthContext';
 import { Card, ListRow, LoadFailed, MoodPicker, PageHeader, PhotoCard, Screen, SectionTitle, Skeletons } from '@/src/components/ui';
+import { PracticeIcon, type PracticeIconName } from '@/src/components/PracticeIcon';
 import { useLoad } from '@/src/hooks/use-load';
 import { useNews } from '@/src/offline/connection';
 import { photo } from '@/src/offline/media';
@@ -170,10 +171,10 @@ export default function Home() {
   );
 }
 
-function QuickAction({ icon, label, onPress, testID }: { icon: any; label: string; onPress: () => void; testID: string }) {
+function QuickAction({ icon, label, onPress, testID }: { icon: PracticeIconName; label: string; onPress: () => void; testID: string }) {
   return (
     <Pressable testID={testID} onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}>
-      <View style={styles.actionIcon}><MaterialCommunityIcons name={icon} size={26} color={colors.onSurface} /></View>
+      <View style={styles.actionIcon}><PracticeIcon name={icon} size={26} color={colors.onSurface} /></View>
       <Text style={styles.actionLabel} numberOfLines={1} maxFontSizeMultiplier={1.2}>{label}</Text>
     </Pressable>
   );
