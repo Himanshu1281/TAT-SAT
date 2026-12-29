@@ -11,6 +11,8 @@ import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { colors, fonts, night, radius, spacing, tints, TOUCH } from '@/src/theme';
 import { MOODS } from '@/src/moods';
+import { useConnection } from '@/src/offline/connection';
+import { photo } from '@/src/offline/media';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -20,7 +22,24 @@ export function Screen({ children, dark, testID, bottom }: { children: ReactNode
     <View style={{ flex: 1, backgroundColor: dark ? colors.surfaceInverse : colors.surface }} testID={testID}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       {dark ? <LinearGradient colors={night.gradient} style={StyleSheet.absoluteFill} /> : null}
-      <SafeAreaView style={{ flex: 1 }} edges={bottom ? ['top', 'bottom'] : ['top']}>{children}</SafeAreaView>
+      <SafeAreaView style={{ flex: 1 }} edges={bottom ? ['top', 'bottom'] : ['top']}>
+        <OfflineNote dark={dark} />
+        {children}
+      </SafeAreaView>
+    </View>
+  );
+}
+
+/** Says that the phone is offline, and that nothing the user does is lost. */
+export function OfflineNote({ dark }: { dark?: boolean }) {
+  const { offline, waiting } = useConnection();
+  if (!offline) return null;
+  return (
+    <View style={[s.offline, dark && { backgroundColor: night.card }]} testID="offline-note" accessibilityLiveRegion="polite">
+      <Ionicons name="cloud-offline-outline" size={16} color={dark ? night.text : colors.onSurface} />
+      <Text style={[s.offlineText, dark && { color: night.text }]} maxFontSizeMultiplier={1.3}>
+        {waiting ? 'You’re offline. Your practice is saved on this phone.' : 'You’re offline'}
+      </Text>
     </View>
   );
 }
@@ -215,7 +234,7 @@ export function PhotoCard({ cover, title, minutes, onPress, style, testID }: {
       accessibilityLabel={minutes ? `${title}, ${minutes} minutes` : title}
       style={({ pressed }) => [s.photo, pressed && { opacity: 0.9 }, style]}
     >
-      <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
+      <Image source={photo(cover)} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
       <LinearGradient colors={['rgba(16,24,40,0.05)', 'rgba(16,24,40,0.88)']} style={StyleSheet.absoluteFill} />
       <Text numberOfLines={2} style={s.photoTitle}>{title}</Text>
       {minutes ? <Text style={s.photoMeta}>{minutes} min</Text> : null}
@@ -299,6 +318,8 @@ export function Skeletons({ count = 3, height = 110, dark }: { count?: number; h
 }
 
 const s = StyleSheet.create({
+  offline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: 6, backgroundColor: colors.surfaceTertiary },
+  offlineText: { fontSize: 13, fontWeight: '600', color: colors.onSurface, flexShrink: 1 },
   iconBtn: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   topTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '700', color: colors.onSurface },

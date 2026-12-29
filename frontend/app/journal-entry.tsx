@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { api } from '@/src/api/client';
+import { record } from '@/src/api/client';
 import { Button, MoodPicker, Screen, TopBar } from '@/src/components/ui';
 import { confirm } from '@/src/confirm';
 import { dayKey } from '@/src/dates';
@@ -23,7 +23,7 @@ export default function JournalEntry() {
     setFailed(false);
     try {
       // The phone's own date: the server's day starts at 5:30 am in India
-      await api.post('/diary', { title: title.trim(), content: content.trim(), mood, date: dayKey() });
+      await record('diary', { title: title.trim(), content: content.trim(), mood, date: dayKey() });
       leave();
     } catch {
       setFailed(true);
@@ -46,7 +46,7 @@ export default function JournalEntry() {
       />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing.lg, flexGrow: 1 }}>
-          {failed ? <Text style={styles.error} testID="journal-failed">Your entry was not saved. Please check your internet and try again.</Text> : null}
+          {failed ? <Text style={styles.error} testID="journal-failed">Your entry was not saved. Please try again.</Text> : null}
           <Text style={styles.label}>How do you feel?</Text>
           <MoodPicker value={mood} onChange={setMood} testPrefix="jmood" />
           <TextInput testID="journal-title" value={title} onChangeText={setTitle} placeholder="Title (optional)" placeholderTextColor={colors.muted} style={styles.title} maxLength={120} />

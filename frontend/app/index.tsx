@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Animated, Easing, Image as BuiltInImage, Platform, StyleSheet, Text, View } from 'react-native';
-import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useRouter } from 'expo-router';
 import { BeadRing } from '@/src/components/BeadRing';
 import { useAuth } from '@/src/context/AuthContext';
 import { useSlow } from '@/src/hooks/use-slow';
 import { spacing } from '@/src/theme';
-import { SLIDES } from '@/src/welcome';
 
 const BEADS = 54;
 const DURATION = 2000;
@@ -43,11 +41,6 @@ export default function Splash() {
   useEffect(() => {
     Animated.timing(appear, { toValue: 1, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [appear]);
-
-  // Have the pictures of the next screens ready
-  useEffect(() => {
-    if (!loading && !user) Image.prefetch(SLIDES.map((s) => s.image)).catch(() => {});
-  }, [loading, user]);
 
   useEffect(() => {
     if (loading || !shown) return;

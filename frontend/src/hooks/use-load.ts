@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNews } from '@/src/offline/connection';
 
 /** Loads data for a screen and keeps track of loading, failure and pull-to-refresh. */
 export function useLoad<T>(load: () => Promise<T>) {
@@ -30,6 +31,8 @@ export function useLoad<T>(load: () => Promise<T>) {
     reload();
     return () => { latest.current += 1; };
   }, [reload]);
+
+  useNews(reload);
 
   // Old data stays on screen if a later refresh fails.
   return { data, failed: failed && data === null, loading: data === null && !failed, refreshing, reload, refresh };

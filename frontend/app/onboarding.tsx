@@ -7,6 +7,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/src/components/ui';
 import { colors, fonts, radius, spacing, TOUCH } from '@/src/theme';
+import { photo } from '@/src/offline/media';
 import { SLIDES } from '@/src/welcome';
 
 /** Three sliding screens on what meditation gives you, shown before signing in. */
@@ -49,7 +50,7 @@ export default function Onboarding() {
             importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
           >
             <View style={styles.photo}>
-              <Image source={{ uri: s.image }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={s.position} transition={250} />
+              <Image source={photo(s.image)} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={s.position} transition={250} />
               <LinearGradient colors={['rgba(247,246,242,0)', '#F7F6F2']} locations={[0.6, 0.98]} style={[StyleSheet.absoluteFill, { bottom: -1 }]} />
             </View>
             <View style={styles.words}>

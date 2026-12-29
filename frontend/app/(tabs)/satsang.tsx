@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
 import { Button, Card, LoadFailed, Notice, PageHeader, Screen, SectionTitle, Segmented, Skeletons } from '@/src/components/ui';
-import { GURUJI_IMAGE } from '@/src/constants';
+import { GURUJI_IMAGE, photo } from '@/src/offline/media';
 import { useLoad } from '@/src/hooks/use-load';
 import { colors, fonts, radius, spacing, tints } from '@/src/theme';
 
@@ -50,7 +50,7 @@ export default function SatsangTab() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.brand} colors={[colors.brand]} />}
         >
           <View style={styles.hero} testID="aathman-channel-card">
-            <Image source={{ uri: GURUJI_IMAGE }} style={styles.heroImg} contentFit="cover" contentPosition={{ top: '30%', left: '50%' }} transition={200} />
+            <Image source={photo(GURUJI_IMAGE)} style={styles.heroImg} contentFit="cover" contentPosition={{ top: '30%', left: '50%' }} transition={200} />
             {live ? <Text style={styles.live}>Live now</Text> : null}
             <View style={{ padding: 20 }}>
               <Text style={styles.heroTitle} numberOfLines={2}>{live ? data.current.title || 'Guruji is live' : 'Sit with Guruji'}</Text>

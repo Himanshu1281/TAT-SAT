@@ -2,7 +2,8 @@ import { useCallback, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { api } from '@/src/api/client';
+import { api, finishSync } from '@/src/api/client';
+import { useNews } from '@/src/offline/connection';
 import { useAuth } from '@/src/context/AuthContext';
 import { Card, IconButton, ListRow, PageHeader, Screen, SectionTitle } from '@/src/components/ui';
 import { confirm } from '@/src/confirm';
@@ -19,9 +20,16 @@ export default function ProfileTab() {
     try { setStats(await api.get('/stats/me')); } catch {}
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useNews(load);
 
   // Leave the tabs after signing out so their screens stop calling authenticated APIs
   const signOut = async () => {
+    const waiting = await finishSync();
+    if (waiting && !await confirm(
+      'Some practice is not saved online yet',
+      'What you did while offline is only on this phone and will be lost if you sign out now. Connect to the internet first to keep it.',
+      'Sign out anyway',
+    )) return;
     await logout();
     // Explicit path: '/' is ambiguous here and resolves to the Home tab, not the splash screen
     router.replace('/(auth)/login');

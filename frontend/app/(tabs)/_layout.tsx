@@ -1,7 +1,8 @@
 import { StyleSheet, View } from 'react-native';
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '@/src/context/AuthContext';
 import { colors, tints } from '@/src/theme';
 
 const TABS = [
@@ -15,6 +16,9 @@ const TABS = [
 export default function TabsLayout() {
   // Clears the iPhone home indicator and the Android navigation bar.
   const bottom = Math.max(useSafeAreaInsets().bottom, 8);
+  const { user, loading } = useAuth();
+  // The server ended the session while the app was open
+  if (!loading && !user) return <Redirect href="/(auth)/login" />;
   return (
     <Tabs
       screenOptions={{

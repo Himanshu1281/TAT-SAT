@@ -11,6 +11,7 @@ import string
 import hmac
 import hashlib
 from pathlib import Path
+from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Literal, Any
 import uuid
@@ -152,25 +153,34 @@ class ProfileUpdate(BaseModel):
     avatar: Optional[str] = None
 
 
-class DiaryEntry(BaseModel):
+class PhoneRecord(BaseModel):
+    """Something recorded on the phone, perhaps offline, and sent here later.
+
+    The app may send the same record again if it never saw our reply, so records with a
+    client_id are stored only once. App versions up to 1.0.11 send neither field."""
+    client_id: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9-]{8,64}$")
+    at: Optional[datetime] = None  # when it happened
+
+
+class DiaryEntry(PhoneRecord):
     title: Optional[str] = ""
     content: str
     mood: Optional[str] = None
     date: Optional[str] = None  # ISO date string
 
 
-class MoodBody(BaseModel):
+class MoodBody(PhoneRecord):
     mood: str  # calm, happy, grateful, reflective, blessed
     kind: Literal["checkin", "checkout"] = "checkin"
     note: Optional[str] = ""
 
 
-class MeditationCompleteBody(BaseModel):
+class MeditationCompleteBody(PhoneRecord):
     meditation_id: str
     duration_minutes: int
 
 
-class MantraIncrementBody(BaseModel):
+class MantraIncrementBody(PhoneRecord):
     mantra: Optional[str] = "Om Namah Shivaya"
     count: int = 1
 
@@ -423,6 +433,34 @@ async def update_profile(body: ProfileUpdate, user: dict = Depends(get_current_u
     return updated
 
 
+# ------------ Records from the phone ------------
+OLDEST_RECORD = timedelta(days=365)
+
+
+def _happened_at(record: PhoneRecord) -> datetime:
+    """When the record was made, without trusting a phone whose clock is wrong."""
+    now = now_utc()
+    if not record.at:
+        return now
+    at = record.at if record.at.tzinfo else record.at.replace(tzinfo=timezone.utc)
+    return min(max(at.astimezone(timezone.utc), now - OLDEST_RECORD), now)
+
+
+async def _store_once(collection, record: PhoneRecord, doc: dict) -> dict:
+    """Stores the document, or returns the stored one if this record arrived before."""
+    if not record.client_id:
+        await collection.insert_one(doc.copy())
+        return doc
+    key = f"{doc['user_id']}:{record.client_id}"
+    try:
+        await collection.insert_one({**doc, "_id": key})
+        return doc
+    except DuplicateKeyError:
+        stored = await collection.find_one({"_id": key})
+        stored.pop("_id")
+        return stored
+
+
 # ------------ Diary ------------
 @api.get("/diary")
 async def list_diary(date: Optional[str] = None, user: dict = Depends(get_current_user)):
@@ -462,16 +500,18 @@ async def get_diary(entry_id: str, user: dict = Depends(get_current_user)):
 
 @api.post("/diary")
 async def create_diary(body: DiaryEntry, user: dict = Depends(get_current_user)):
+    at = _happened_at(body)
     entry = {
-        "id": new_id(),
+        # The app already shows the entry under its own id
+        "id": body.client_id or new_id(),
         "user_id": user["id"],
         "title": body.title or "",
         "content": body.content,
         "mood": body.mood,
-        "date": body.date or now_utc().date().isoformat(),
-        "created_at": now_utc(),
+        "date": body.date or at.date().isoformat(),
+        "created_at": at,
     }
-    await db.diary.insert_one(entry.copy())
+    entry = await _store_once(db.diary, body, entry)
     entry["created_at"] = iso(entry["created_at"])
     return entry
 
@@ -491,9 +531,9 @@ async def log_mood(body: MoodBody, user: dict = Depends(get_current_user)):
         "mood": body.mood,
         "kind": body.kind,
         "note": body.note or "",
-        "created_at": now_utc(),
+        "created_at": _happened_at(body),
     }
-    await db.moods.insert_one(doc.copy())
+    doc = await _store_once(db.moods, body, doc)
     doc["created_at"] = iso(doc["created_at"])
     return doc
 
@@ -569,17 +609,17 @@ async def complete_meditation(body: MeditationCompleteBody, user: dict = Depends
         "user_id": user["id"],
         "meditation_id": body.meditation_id,
         "duration_minutes": body.duration_minutes,
-        "created_at": now_utc(),
+        "created_at": _happened_at(body),
     }
-    await db.sessions.insert_one(doc.copy())
-    await _bump_streak(user["id"])
+    doc = await _store_once(db.sessions, body, doc)
+    await _bump_streak(user["id"], _happened_at(body))
     doc["created_at"] = iso(doc["created_at"])
     return doc
 
 
-async def _bump_streak(user_id: str):
+async def _bump_streak(user_id: str, at: datetime):
     user = await db.users.find_one({"id": user_id}, {"_id": 0})
-    today = now_utc().date()
+    day = at.date()
     last = user.get("last_active_date")
     if isinstance(last, str):
         try:
@@ -588,15 +628,15 @@ async def _bump_streak(user_id: str):
             last = None
     last_date = last.date() if isinstance(last, datetime) else None
     streak = user.get("streak", 0)
-    if last_date == today:
+    if last_date and last_date >= day:
         return
-    if last_date == today - timedelta(days=1):
+    if last_date == day - timedelta(days=1):
         streak += 1
     else:
         streak = 1
     await db.users.update_one(
         {"id": user_id},
-        {"$set": {"streak": streak, "last_active_date": now_utc()}},
+        {"$set": {"streak": streak, "last_active_date": at}},
     )
 
 
@@ -608,9 +648,9 @@ async def mantra_inc(body: MantraIncrementBody, user: dict = Depends(get_current
         "user_id": user["id"],
         "mantra": body.mantra or "Om Namah Shivaya",
         "count": body.count,
-        "created_at": now_utc(),
+        "created_at": _happened_at(body),
     }
-    await db.mantras.insert_one(doc.copy())
+    await _store_once(db.mantras, body, doc)
     total = await _mantra_total(user["id"])
     return {"ok": True, "total": total}
 
@@ -760,6 +800,24 @@ async def aathman_channel():
     }
 
 
+async def _find_newest_video(http) -> Optional[tuple]:
+    """(video id, title) of the channel's newest full-length video, or None if YouTube will not say.
+
+    YouTube's feeds answer with an error much of the time, so the channel's own page is the fallback."""
+    import re as _re
+    for query in (f"channel_id={AATHMAN_YOUTUBE_CHANNEL_ID}", f"playlist_id=UULF{AATHMAN_YOUTUBE_CHANNEL_ID[2:]}"):
+        reply = await http.get(f"https://www.youtube.com/feeds/videos.xml?{query}")
+        newest = _newest_video(reply.text) if reply.status_code == 200 else None
+        if newest:
+            return newest
+    page = await http.get("https://www.youtube.com/@Aathmanawarenesscentre/videos")
+    video = _re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', page.text) if page.status_code == 200 else None
+    if not video:
+        return None
+    about = await http.get(f"https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v={video.group(1)}")
+    return video.group(1), about.json().get("title") if about.status_code == 200 else None
+
+
 # Cached scraping of the channel's /live page — refreshes at most once every 60s
 _LIVE_CACHE: dict = {"at": 0.0, "data": None}
 _LIVE_TTL = 60.0
@@ -809,9 +867,9 @@ async def _scrape_aathman_live() -> dict:
                     "Accept-Language": "en-US,en;q=0.9",
                 },
             ) as http:
-                r, feed = await _asyncio.gather(
+                r, newest = await _asyncio.gather(
                     http.get("https://www.youtube.com/@Aathmanawarenesscentre/live"),
-                    http.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={AATHMAN_YOUTUBE_CHANNEL_ID}"),
+                    _find_newest_video(http),
                 )
             html = r.text or ""
             # Prefer the canonical URL (most reliable)
@@ -839,7 +897,7 @@ async def _scrape_aathman_live() -> dict:
                 result["title"] = t.group(1)
             # With nobody live, that page shows a stream that was planned but never took place
             if not result["is_live_now"]:
-                newest = _newest_video(feed.text) if feed.status_code == 200 else None
+                newest = _LIVE_CACHE["newest"] = newest or _LIVE_CACHE.get("newest")
                 if newest:
                     result["video_id"], result["title"] = newest
                 elif '"isUpcoming":true' in html:

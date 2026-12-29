@@ -3,7 +3,8 @@ import { AppState, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet,
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api } from '@/src/api/client';
+import { useConnection } from '@/src/offline/connection';
+import { record } from '@/src/api/client';
 import { BeadRing } from '@/src/components/BeadRing';
 import { Button, Chips, IconButton, Screen, TopBar } from '@/src/components/ui';
 import { colors, fonts, night, radius, spacing } from '@/src/theme';
@@ -28,6 +29,7 @@ export default function MantraJaap() {
   const [custom, setCustom] = useState('');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
+  const { offline } = useConnection();
   const [status, setStatus] = useState<'saved' | 'waiting' | 'failed' | null>(null);
 
   const mantras = custom ? [...MANTRAS, { key: 'custom', label: 'My mantra', text: custom }] : MANTRAS;
@@ -44,7 +46,7 @@ export default function MantraJaap() {
     if (!n) return;
     unsaved.current = 0;
     try {
-      await api.post('/mantra/increment', { mantra: name.current, count: n });
+      await record('mantra', { mantra: name.current, count: n });
       if (!unsaved.current) setStatus('saved');
     } catch {
       unsaved.current += n;
@@ -135,7 +137,7 @@ export default function MantraJaap() {
       </View>
       <Pressable testID="mantra-save" onPress={flush} disabled={status !== 'failed'} style={styles.status}>
         <Text style={[styles.statusText, status === 'failed' && { color: colors.brand, fontWeight: '700' }]}>
-          {status === 'failed' ? 'Not saved yet. Tap to try again' : status === 'waiting' ? 'Saving…' : status === 'saved' ? 'Saved to your progress' : 'Your chants save by themselves'}
+          {status === 'failed' ? 'Not saved yet. Tap to try again' : status === 'waiting' ? 'Saving…' : status === 'saved' ? (offline ? 'Saved on this phone' : 'Saved to your progress') : 'Your chants save by themselves'}
         </Text>
       </Pressable>
 

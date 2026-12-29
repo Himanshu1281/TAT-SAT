@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
+import { useNews } from '@/src/offline/connection';
 import { Button, IconButton, LoadFailed, Notice, PageHeader, Screen, Skeletons } from '@/src/components/ui';
 import { dayKey, friendlyDay, fromDayKey } from '@/src/dates';
 import { moodFor } from '@/src/moods';
@@ -25,6 +26,7 @@ export default function DiaryTab() {
     }
   }, []);
   useFocusEffect(useCallback(() => { load(); setDay(null); }, [load]));
+  useNews(load);
 
   const days = Array.from({ length: DAYS_SHOWN }, (_, i) => {
     const d = new Date();
@@ -103,7 +105,7 @@ export default function DiaryTab() {
               >
                 <View style={[styles.entryMood, { backgroundColor: mood?.tint || tints.grey }]}><Text style={{ fontSize: 22 }}>{mood?.emoji || '📝'}</Text></View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.entryDate}>{friendlyDay(item.date)}</Text>
+                  <Text style={styles.entryDate}>{friendlyDay(item.date)}{item.waiting ? ' · only on this phone for now' : ''}</Text>
                   {item.title ? <Text style={styles.entryTitle} numberOfLines={1}>{item.title}</Text> : null}
                   <Text style={styles.entryBody} numberOfLines={item.title ? 2 : 3}>{item.content}</Text>
                 </View>

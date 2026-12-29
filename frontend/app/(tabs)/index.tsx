@@ -4,10 +4,12 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { api } from '@/src/api/client';
+import { api, record } from '@/src/api/client';
 import { useAuth } from '@/src/context/AuthContext';
 import { Card, ListRow, LoadFailed, MoodPicker, PageHeader, PhotoCard, Screen, SectionTitle, Skeletons } from '@/src/components/ui';
 import { useLoad } from '@/src/hooks/use-load';
+import { useNews } from '@/src/offline/connection';
+import { photo } from '@/src/offline/media';
 import { colors, fonts, radius, spacing, tints, TOUCH } from '@/src/theme';
 
 /** A morning, daytime or evening meditation, changing from day to day. */
@@ -28,20 +30,22 @@ export default function Home() {
 
   const { data, failed, refreshing, refresh, reload } = useLoad(async () => {
     const [meditations, messages, quote] = await Promise.all([
-      api.get('/meditations'), api.get('/guru/messages'), api.get('/guru/quote-today'),
+      api.get('/meditations'), api.get('/guru/messages').catch(() => null), api.get('/guru/quote-today').catch(() => null),
     ]);
     return { meditations, message: messages?.[0], quote };
   });
 
   // Extras that must not hold up the page; refreshed whenever the user comes back to it.
-  useFocusEffect(useCallback(() => {
+  const loadExtras = useCallback(() => {
     api.get('/stats/me').then(setStats).catch(() => {});
-    api.get('/live/aathman-current').then((c) => setLive(c?.is_live_now ? c : null)).catch(() => {});
-  }, []));
+    api.get('/live/aathman-current').then((c) => setLive(c?.is_live_now ? c : null)).catch(() => setLive(null));
+  }, []);
+  useFocusEffect(loadExtras);
+  useNews(loadExtras);
 
   const pickMood = (key: string) => {
     setMood(key);
-    api.post('/mood', { mood: key, kind: 'checkin' }).catch(() => {});
+    record('mood', { mood: key, kind: 'checkin' }).catch(() => {});
   };
 
   const first = (user?.name || 'Seeker').trim().split(' ')[0];
@@ -81,7 +85,7 @@ export default function Home() {
               onPress={() => router.push({ pathname: '/meditation-player', params: { id: today.id } })}
               style={({ pressed }) => [styles.hero, pressed && { opacity: 0.95 }]}
             >
-              <Image source={{ uri: today.cover }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
+              <Image source={photo(today.cover)} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} />
               <LinearGradient colors={['rgba(16,24,40,0.05)', 'rgba(16,24,40,0.9)']} style={StyleSheet.absoluteFill} />
               <Text style={styles.heroTag}>Today’s practice</Text>
               <View style={styles.heroRow}>
@@ -124,7 +128,7 @@ export default function Home() {
           {data.message ? (
             <Pressable testID="guru-message-card" onPress={() => router.push('/guru-messages')} accessibilityRole="button" style={({ pressed }) => [styles.guru, pressed && { opacity: 0.95 }]}>
               <View style={styles.guruHead}>
-                <Image source={{ uri: data.message.cover }} style={styles.guruImg} contentFit="cover" contentPosition="top" />
+                <Image source={photo(data.message.cover)} style={styles.guruImg} contentFit="cover" contentPosition="top" />
                 <Text style={styles.guruTag}>Message from Guruji</Text>
                 <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.7)" />
               </View>

@@ -9,11 +9,13 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { api } from '@/src/api/client';
+import { api, record } from '@/src/api/client';
 import { BeadRing } from '@/src/components/BeadRing';
 import { Button, Chips, IconButton, LoadFailed, TopBar } from '@/src/components/ui';
 import { confirm } from '@/src/confirm';
 import { useLoad } from '@/src/hooks/use-load';
+import { useConnection } from '@/src/offline/connection';
+import { photo, SHORE, soundUri } from '@/src/offline/media';
 import { colors, fonts, night, radius, spacing } from '@/src/theme';
 
 const TIMES = [5, 10, 15, 20, 30, 45, 60, 120];
@@ -21,7 +23,6 @@ const BELLS = [0, 5, 15, 30, 60].map((min) => ({ key: min * 60, label: min ? `${
 const SILENCE = 'silence';
 const RING = 60;
 const KEEP_AWAKE = 'meditation';
-const COVER = 'https://images.pexels.com/photos/13849283/pexels-photo-13849283.jpeg';
 
 const clock = (secs: number) => `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
 
@@ -58,14 +59,25 @@ export default function MeditationPlayer() {
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
   const running = state === 'running';
+  const { offline } = useConnection();
+  const [playable, setPlayable] = useState<string | null>(null);
 
   useEffect(() => { setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false }).catch(() => {}); }, []);
   useEffect(() => {
-    try { if (current?.url) player.replace({ uri: current.url }); else player.pause(); } catch {}
+    const url = current?.url;
+    setPlayable(null);
+    try { player.pause(); } catch {}
+    if (!url) return;
+    let wanted = true;
+    soundUri(url).catch(() => url).then((uri) => {
+      if (!wanted) return;
+      try { player.replace({ uri }); setPlayable(uri); } catch {}
+    });
+    return () => { wanted = false; };
   }, [current?.url, player]);
   useEffect(() => {
-    try { if (running && current?.url) player.play(); else player.pause(); } catch {}
-  }, [running, current?.url, player]);
+    try { if (running && playable) player.play(); else player.pause(); } catch {}
+  }, [running, playable, player]);
   useEffect(() => {
     if (!status?.didJustFinish || !running) return;
     try { player.seekTo(0); player.play(); } catch {}
@@ -78,7 +90,7 @@ export default function MeditationPlayer() {
   const save = useCallback(async (secs: number) => {
     setSaved('saving');
     try {
-      await api.post('/meditation/complete', { meditation_id: id || 'meditation', duration_minutes: Math.max(1, Math.round(secs / 60)) });
+      await record('meditation', { meditation_id: id || 'meditation', duration_minutes: Math.max(1, Math.round(secs / 60)) });
       setSaved('yes');
     } catch { setSaved('no'); }
   }, [id]);
@@ -138,7 +150,7 @@ export default function MeditationPlayer() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.surfaceInverse }} testID="meditation-player">
       <StatusBar style="light" />
-      <Image source={{ uri: med?.cover || current?.cover || COVER }} style={StyleSheet.absoluteFill} contentFit="cover" transition={300} />
+      <Image source={photo(med?.cover || current?.cover || SHORE)} style={StyleSheet.absoluteFill} contentFit="cover" transition={300} />
       <LinearGradient colors={['rgba(16,24,40,0.72)', 'rgba(16,24,40,0.96)']} style={StyleSheet.absoluteFill} />
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
         <TopBar title={med?.title || 'Meditation timer'} dark backIcon="chevron-down" backID="close-player" onBack={close} />
@@ -153,7 +165,8 @@ export default function MeditationPlayer() {
                 <Text style={[styles.doneBody, { color: colors.brand }]}>This session is not saved yet.</Text>
                 <Button title="Save again" onPress={() => save(elapsed)} testID="save-again" style={styles.doneBtn} />
               </>
-            ) : <Button title="Done" onPress={leave} loading={saved === 'saving'} testID="done-btn" style={styles.doneBtn} />}
+            ) : saved === 'yes' && offline ? <Text style={styles.doneBody} testID="saved-offline">Saved on this phone. It will join your progress when you are online.</Text> : null}
+            {saved === 'no' ? null : <Button title="Done" onPress={leave} loading={saved === 'saving'} testID="done-btn" style={styles.doneBtn} />}
             <Button title="Practise again" variant="outline" onPress={reset} testID="again-btn" style={[styles.doneBtn, { marginTop: 12 }]} />
           </View>
         ) : (

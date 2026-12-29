@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { api } from '@/src/api/client';
 import { Button, Card, IconButton, LoadFailed, Screen, SectionTitle, Skeletons, TopBar } from '@/src/components/ui';
 import { useLoad } from '@/src/hooks/use-load';
+import { photo } from '@/src/offline/media';
 import { colors, fonts, radius, spacing, tints } from '@/src/theme';
 
 const SOCIAL_ICON: Record<string, any> = {
@@ -22,7 +23,7 @@ export default function Community() {
       {failed ? <LoadFailed onRetry={reload} /> : !info ? <Skeletons count={3} height={180} /> : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing.xxl }}>
           <View style={styles.hero}>
-            <Image source={{ uri: info.hero_image }} style={{ width: '100%', height: 190 }} contentFit="cover" transition={200} />
+            <Image source={photo(info.hero_image)} style={{ width: '100%', height: 190 }} contentFit="cover" transition={200} />
             <View style={{ padding: 20 }}>
               <Text style={styles.heroTitle}>{info.name}</Text>
               <Text style={styles.heroBody}>{info.tagline}</Text>
@@ -30,7 +31,7 @@ export default function Community() {
           </View>
 
           <View style={styles.founder} testID="founder-quote">
-            <Image source={{ uri: info.guru_image }} style={styles.portrait} contentFit="cover" contentPosition="top" />
+            <Image source={photo(info.guru_image)} style={styles.portrait} contentFit="cover" contentPosition="top" />
             <View style={{ flex: 1 }}>
               <Text style={styles.quote}>“{info.quote}”</Text>
               <Text style={styles.by}>{info.quote_author}</Text>

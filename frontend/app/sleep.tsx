@@ -5,13 +5,14 @@ import { useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
 import { LoadFailed, PhotoCard, Screen, SectionTitle, Skeletons, TopBar } from '@/src/components/ui';
 import { useLoad } from '@/src/hooks/use-load';
+import { photo } from '@/src/offline/media';
 import { colors, fonts, night, radius, spacing } from '@/src/theme';
 
 export default function Sleep() {
   const router = useRouter();
   const { data, failed, reload } = useLoad(async () => {
-    const [meditations, sounds] = await Promise.all([api.get('/meditations?category=sleep'), api.get('/music')]);
-    return { meditations, sounds };
+    const [meditations, sounds] = await Promise.all([api.get('/meditations'), api.get('/music')]);
+    return { meditations: meditations.filter((m: any) => m.category === 'sleep'), sounds };
   });
 
   return (
@@ -49,7 +50,7 @@ export default function Sleep() {
               >
                 <View style={styles.thumb}>
                   <Ionicons name="musical-notes" size={22} color={colors.brand} />
-                  <Image source={{ uri: t.cover }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                  <Image source={photo(t.cover)} style={StyleSheet.absoluteFill} contentFit="cover" />
                 </View>
                 <Text style={styles.soundTitle} numberOfLines={2}>{t.title}</Text>
                 <View style={styles.play}><Ionicons name="play" size={18} color={colors.onBrand} style={{ marginLeft: 2 }} /></View>

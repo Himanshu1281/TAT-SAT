@@ -2,7 +2,7 @@ import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { api } from '@/src/api/client';
 import { LoadFailed, Notice, Screen, Skeletons, TopBar } from '@/src/components/ui';
-import { GURUJI_IMAGE } from '@/src/constants';
+import { GURUJI_IMAGE, photo } from '@/src/offline/media';
 import { dayKey, friendlyDay } from '@/src/dates';
 import { useLoad } from '@/src/hooks/use-load';
 import { colors, fonts, radius, spacing } from '@/src/theme';
@@ -23,10 +23,10 @@ export default function GuruMessages() {
           renderItem={({ item }) => (
             <View style={styles.card} testID={`guru-${item.id}`}>
               {/* A picture of its own is shown large; otherwise the portrait by the name is enough */}
-              {item.cover && item.cover !== GURUJI_IMAGE ? <Image source={{ uri: item.cover }} style={styles.cover} contentFit="cover" transition={200} /> : null}
+              {item.cover && item.cover !== GURUJI_IMAGE ? <Image source={photo(item.cover)} style={styles.cover} contentFit="cover" transition={200} /> : null}
               <View style={{ padding: 20 }}>
                 <View style={styles.head}>
-                  <Image source={{ uri: GURUJI_IMAGE }} style={styles.portrait} contentFit="cover" contentPosition="top" />
+                  <Image source={photo(GURUJI_IMAGE)} style={styles.portrait} contentFit="cover" contentPosition="top" />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.author}>{item.author}</Text>
                     {item.published_at ? <Text style={styles.date}>{friendlyDay(dayKey(new Date(item.published_at)))}</Text> : null}
