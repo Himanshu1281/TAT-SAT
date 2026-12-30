@@ -2,7 +2,7 @@
   "expo": {
     "name": "I Tat Sat",
     "slug": "frontend",
-    "version": "1.0.16",
+    "version": "1.0.17",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -11,7 +11,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.itatsat.app",
-      "buildNumber": "2",
+      "buildNumber": "118",
       "usesAppleSignIn": true,
       "config": {
         "usesNonExemptEncryption": false
@@ -53,7 +53,7 @@
       "edgeToEdgeEnabled": true,
       "allowBackup": false,
       "package": "com.itatsat.app",
-      "versionCode": 117,
+      "versionCode": 118,
       "googleServicesFile": "./google-services.json"
     },
     "web": {

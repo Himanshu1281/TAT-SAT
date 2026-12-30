@@ -4,6 +4,11 @@
     "production": {
       "environment": "production",
       "distribution": "store",
+      "env": {
+        "EXPO_PUBLIC_BACKEND_URL": "https://itatsat-api.onrender.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "i-tat-sat-e690d",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "960988361768-6vn99vhendpcuvmt6099be6e5ujpqrcl.apps.googleusercontent.com"
+      },
       "ios": { "resourceClass": "default" }
     }
   },

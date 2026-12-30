@@ -144,15 +144,18 @@ class VerifyOtpBody(BaseModel):
 
 
 class ProfileUpdate(BaseModel):
-    """The app asks for all of these. They stay optional here for versions up to 1.0.14, which let people skip."""
+    """Android asks for all the details. iPhones may leave them out, as versions up to 1.0.14 could."""
     name: Optional[str] = None
     phone: Optional[str] = Field(default=None, pattern=r"^\+[1-9][0-9]{7,14}$")
-    age: Optional[int] = None
+    age: Optional[int] = Field(default=None, ge=13, le=120)  # the privacy policy says 13 and above
     sex: Optional[str] = None
     gender: Optional[str] = None
     state: Optional[str] = None
     nationality: Optional[str] = None
     avatar: Optional[str] = None
+    hide_name: Optional[bool] = None  # on the leaderboard
+    # Details to remove. A null above only means "not sent", as older apps send nulls.
+    clear: List[Literal["phone", "age", "sex", "gender", "state", "nationality"]] = []
 
 
 class PhoneRecord(BaseModel):
@@ -425,7 +428,8 @@ async def firebase_login(body: FirebaseLoginBody):
 # ------------ Profile ------------
 @api.put("/profile")
 async def update_profile(body: ProfileUpdate, user: dict = Depends(get_current_user)):
-    update = {k: v for k, v in body.dict().items() if v is not None}
+    update = {k: v for k, v in body.dict(exclude={"clear"}).items() if v is not None}
+    update.update({k: None for k in body.clear})
     if update:
         update["onboarded"] = True
         await db.users.update_one({"id": user["id"]}, {"$set": update})
@@ -751,12 +755,13 @@ async def rank(scope: str = "national", user: dict = Depends(get_current_user)):
             if u.get("nationality") != user.get("nationality"):
                 continue
         pts = await _compute_points(uid)
+        hidden = bool(u.get("hide_name")) and u["id"] != user["id"]
         rows.append({
             "user_id": u["id"],
-            "name": u.get("name") or "Seeker",
-            "state": u.get("state"),
-            "nationality": u.get("nationality"),
-            "avatar": u.get("avatar"),
+            "name": "Seeker" if hidden else u.get("name") or "Seeker",
+            "state": None if hidden else u.get("state"),
+            "nationality": None if hidden else u.get("nationality"),
+            "avatar": None if hidden else u.get("avatar"),
             "points": pts["total"],
             "mins": pts["total_minutes"],
         })

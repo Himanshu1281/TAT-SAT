@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { api, finishSync } from '@/src/api/client';
@@ -14,7 +14,7 @@ import { APP_VERSION } from '@/src/version';
 const PRIVACY_URL = 'https://itatsat.com/#privacy';
 
 export default function ProfileTab() {
-  const { user, logout, deleteMyAccount } = useAuth();
+  const { user, logout, deleteMyAccount, updateProfile } = useAuth();
   const router = useRouter();
   const [stats, setStats] = useState<any>({ total_sessions: 0, total_minutes: 0, mantra_count: 0, streak: 0 });
 
@@ -55,6 +55,18 @@ export default function ProfileTab() {
   const name = user?.name || 'Seeker';
   const initials = name.split(' ').filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
+  // Moves at once, and goes back if it could not be saved
+  const [hiding, setHiding] = useState<boolean | null>(null);
+  const hideName = async (hide: boolean) => {
+    setHiding(hide);
+    try {
+      await updateProfile({ hide_name: hide });
+    } catch {
+      const message = 'Please check your internet and try again.';
+      if (Platform.OS === 'web') window.alert(message); else Alert.alert('This was not saved', message);
+    } finally { setHiding(null); }
+  };
+
   const edit = () => router.push('/(auth)/profile-setup');
 
   return (
@@ -90,7 +102,23 @@ export default function ProfileTab() {
           <Detail label="Age" value={user?.age} onPress={edit} />
           <Detail label="Gender" value={user?.gender} onPress={edit} />
           <Detail label="State" value={user?.state} onPress={edit} />
-          <Detail label="Nationality" value={user?.nationality} onPress={edit} last />
+          <Detail label="Nationality" value={user?.nationality} onPress={edit} />
+          <View style={styles.row}>
+            <View style={{ flex: 1, paddingVertical: spacing.sm }}>
+              <Text style={styles.rowLabel}>Hide my name on the leaderboard</Text>
+              <Text style={styles.detail}>Others will see “Seeker”, without your state.</Text>
+            </View>
+            <Switch
+              testID="hide-name"
+              value={hiding ?? !!user?.hide_name}
+              onValueChange={hideName}
+              disabled={hiding !== null}
+              accessibilityLabel="Hide my name on the leaderboard"
+              trackColor={{ false: colors.border, true: colors.brand }}
+              thumbColor="#FFFFFF"
+              ios_backgroundColor={colors.border}
+            />
+          </View>
         </Card>
 
         <SectionTitle title="Guidance" />
@@ -113,9 +141,9 @@ export default function ProfileTab() {
   );
 }
 
-function Detail({ label, value, onPress, last }: { label: string; value?: string | number | null; onPress: () => void; last?: boolean }) {
+function Detail({ label, value, onPress }: { label: string; value?: string | number | null; onPress: () => void }) {
   return (
-    <Pressable testID={`detail-${label}`} onPress={onPress} accessibilityRole="button" accessibilityHint="Opens Edit profile" style={({ pressed }) => [styles.row, !last && styles.rowLine, pressed && { opacity: 0.6 }]}>
+    <Pressable testID={`detail-${label}`} onPress={onPress} accessibilityRole="button" accessibilityHint="Opens Edit profile" style={({ pressed }) => [styles.row, styles.rowLine, pressed && { opacity: 0.6 }]}>
       <Text style={styles.rowLabel}>{label}</Text>
       <Text style={[styles.rowValue, !value && { color: colors.brandSecondary }]} numberOfLines={2}>{value || 'Add'}</Text>
       <Ionicons name="chevron-forward" size={16} color={colors.muted} />

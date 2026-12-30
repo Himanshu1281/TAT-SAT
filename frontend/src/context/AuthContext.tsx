@@ -49,9 +49,13 @@ export type User = {
   nationality?: string | null;
   avatar?: string | null;
   onboarded?: boolean;
+  hide_name?: boolean;
   uses_apple?: boolean;
   streak?: number;
 };
+
+/** Details that can be removed again. */
+export type Clearable = 'phone' | 'age' | 'sex' | 'gender' | 'state' | 'nationality';
 
 type Ctx = {
   user: User | null;
@@ -59,7 +63,7 @@ type Ctx = {
   /** `onConnecting` runs once Google is done and our server is being contacted. */
   signInWithGoogle: (onConnecting?: () => void) => Promise<{ is_new: boolean } | null>;
   signInWithApple: (onConnecting?: () => void) => Promise<{ is_new: boolean } | null>;
-  updateProfile: (u: Partial<User>) => Promise<User>;
+  updateProfile: (u: Partial<User> & { clear?: Clearable[] }) => Promise<User>;
   logout: () => Promise<void>;
   /** False if the user changed their mind at Apple's confirmation. */
   deleteMyAccount: () => Promise<boolean>;
@@ -148,7 +152,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return startSession(result.idToken, result.name);
   };
 
-  const updateProfile = async (u: Partial<User>) => {
+  const updateProfile = async (u: Partial<User> & { clear?: Clearable[] }) => {
     const updated = await api.put('/profile', u);
     await keepUser(updated);
     setUser(updated);
