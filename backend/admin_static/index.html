@@ -311,7 +311,7 @@ function switchTab(name) {
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 // Lists with search and pages. Expects #<id>-search, #<id>-refresh and #<id>-pager on the page.
-const PER_PAGE = 20;
+const PER_PAGE = 10;
 function makeList({ id, path, body, empty, render, params = () => ({}) }) {
   const list = $(body), pager = $(id + '-pager'), search = $(id + '-search');
   let page = 1, request = 0;
