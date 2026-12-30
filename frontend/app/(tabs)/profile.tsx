@@ -7,6 +7,7 @@ import { useNews } from '@/src/offline/connection';
 import { useAuth } from '@/src/context/AuthContext';
 import { Card, IconButton, ListRow, PageHeader, Screen, SectionTitle } from '@/src/components/ui';
 import { confirm } from '@/src/confirm';
+import { showPhone } from '@/src/phone';
 import { colors, fonts, radius, spacing, tints } from '@/src/theme';
 import { APP_VERSION } from '@/src/version';
 
@@ -54,16 +55,17 @@ export default function ProfileTab() {
   const name = user?.name || 'Seeker';
   const initials = name.split(' ').filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
+  const edit = () => router.push('/(auth)/profile-setup');
+
   return (
     <Screen testID="profile-screen">
-      <PageHeader title="Profile" right={<IconButton icon="pencil" label="Edit profile" onPress={() => router.push('/(auth)/profile-setup')} testID="edit-profile" />} />
+      <PageHeader title="Profile" right={<IconButton icon="pencil" label="Edit profile" onPress={edit} testID="edit-profile" />} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing.xxl }}>
         <View style={styles.person}>
           <View style={styles.avatar}><Text style={styles.avatarText} allowFontScaling={false}>{initials || 'S'}</Text></View>
           <View style={{ flex: 1 }}>
             <Text style={styles.name} numberOfLines={2}>{name}</Text>
             <Text style={styles.detail} numberOfLines={1}>{user?.identifier}</Text>
-            {user?.state ? <Text style={styles.detail}>{user.state}, {user.nationality || 'India'}</Text> : null}
           </View>
         </View>
 
@@ -82,6 +84,15 @@ export default function ProfileTab() {
           </View>
         </Pressable>
 
+        <SectionTitle title="Your details" />
+        <Card style={styles.menu}>
+          <Detail label="Phone number" value={user?.phone ? showPhone(user.phone) : null} onPress={edit} />
+          <Detail label="Age" value={user?.age} onPress={edit} />
+          <Detail label="Gender" value={user?.gender} onPress={edit} />
+          <Detail label="State" value={user?.state} onPress={edit} />
+          <Detail label="Nationality" value={user?.nationality} onPress={edit} last />
+        </Card>
+
         <SectionTitle title="Guidance" />
         <Card style={styles.menu}>
           <ListRow icon="mail-open-outline" tint={tints.brand} label="Messages from Guruji" onPress={() => router.push('/guru-messages')} testID="menu-guru" />
@@ -99,6 +110,16 @@ export default function ProfileTab() {
         <Text style={styles.version} testID="app-version">I Tat Sat · Version {APP_VERSION}</Text>
       </ScrollView>
     </Screen>
+  );
+}
+
+function Detail({ label, value, onPress, last }: { label: string; value?: string | number | null; onPress: () => void; last?: boolean }) {
+  return (
+    <Pressable testID={`detail-${label}`} onPress={onPress} accessibilityRole="button" accessibilityHint="Opens Edit profile" style={({ pressed }) => [styles.row, !last && styles.rowLine, pressed && { opacity: 0.6 }]}>
+      <Text style={styles.rowLabel}>{label}</Text>
+      <Text style={[styles.rowValue, !value && { color: colors.brandSecondary }]} numberOfLines={2}>{value || 'Add'}</Text>
+      <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+    </Pressable>
   );
 }
 
@@ -126,5 +147,9 @@ const styles = StyleSheet.create({
   statLabel: { fontSize: 14, fontWeight: '500', color: colors.mutedStrong },
   more: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 36 },
   moreText: { fontSize: 15, fontWeight: '700', color: colors.brandSecondary },
+  row: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  rowLine: { borderBottomWidth: 1, borderBottomColor: colors.divider },
+  rowLabel: { fontSize: 15, color: colors.mutedStrong },
+  rowValue: { flex: 1, textAlign: 'right', fontSize: 16, fontWeight: '600', color: colors.onSurface },
   menu: { marginHorizontal: spacing.lg, paddingVertical: 4 },
 });

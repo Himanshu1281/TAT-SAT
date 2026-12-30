@@ -361,13 +361,15 @@ function makeList({ id, path, body, empty, render, params = () => ({}) }) {
 }
 
 // Users
+const showPhone = (n) => (n || '').replace(/^(\+91)(\d{5})(\d{5})$/, '$1 $2 $3');
 const users = makeList({
   id: 'users', path: '/admin/users', body: 'users-body', empty: 'No users yet.',
   render: (rows) => renderTable(
-    ['Name','Contact','Login','Signup','State'],
+    ['Name','Phone','Email','Login','Signup','State'],
     rows.map(u => [
       `<b>${escapeHtml(u.name || 'Seeker')}</b>${u.gender ? `<div style="font-size:11px;color:var(--muted)">${escapeHtml(u.gender)}${u.age ? ' · ' + escapeHtml(u.age) : ''}</div>` : ''}`,
-      `<div>${escapeHtml(u.email || u.phone || u.identifier)}</div>`,
+      `<span style="white-space:nowrap">${escapeHtml(showPhone(u.phone) || '—')}</span>`,
+      escapeHtml(u.email || (u.method === 'phone' ? '—' : u.identifier)),
       `<span class="pill ${u.method === 'google' ? 'google' : u.method === 'phone' ? 'phone' : 'email'}">${escapeHtml((u.method || 'email').toUpperCase())}</span>`,
       u.created_at ? new Date(u.created_at).toLocaleDateString() : '—',
       `${escapeHtml(u.state || '—')}<div style="font-size:11px;color:var(--muted)">${escapeHtml(u.nationality || '')}</div>`

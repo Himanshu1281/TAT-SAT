@@ -2,7 +2,7 @@
   "expo": {
     "name": "I Tat Sat",
     "slug": "frontend",
-    "version": "1.0.14",
+    "version": "1.0.15",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -53,7 +53,7 @@
       "edgeToEdgeEnabled": true,
       "allowBackup": false,
       "package": "com.itatsat.app",
-      "versionCode": 115,
+      "versionCode": 116,
       "googleServicesFile": "./google-services.json"
     },
     "web": {

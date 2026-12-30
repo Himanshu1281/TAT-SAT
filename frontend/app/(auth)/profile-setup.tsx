@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import { Button, Screen, TopBar } from '@/src/components/ui';
 import { useAuth, User } from '@/src/context/AuthContext';
+import { phoneNumber, showPhone } from '@/src/phone';
 import { colors, fonts, radius, spacing } from '@/src/theme';
 
 const STATES = [
@@ -14,7 +15,7 @@ const STATES = [
 ];
 const GENDERS = ['Male', 'Female', 'Non-binary', 'Prefer not to say'];
 
-/** Shown once after the first sign-in, and again from Profile for editing. */
+/** Shown once after the first sign-in, and again from Profile for editing. Every field has to be filled in. */
 export default function ProfileSetup() {
   const { user, loading } = useAuth();
   const router = useRouter();
@@ -24,10 +25,11 @@ export default function ProfileSetup() {
 }
 
 function ProfileForm({ user }: { user: User }) {
-  const { updateProfile } = useAuth();
+  const { updateProfile, logout } = useAuth();
   const router = useRouter();
   const [editing] = useState(!!user.onboarded);
   const [name, setName] = useState(user.name || '');
+  const [phone, setPhone] = useState(showPhone(user.phone || ''));
   const [age, setAge] = useState(user.age ? String(user.age) : '');
   const [gender, setGender] = useState(user.gender || '');
   const [state, setState] = useState(user.state || '');
@@ -35,23 +37,38 @@ function ProfileForm({ user }: { user: User }) {
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [checked, setChecked] = useState(false); // problems show only after the first press
 
   const leave = () => (editing && router.canGoBack() ? router.back() : router.replace('/(tabs)'));
 
-  const save = async (values: Parameters<typeof updateProfile>[0]) => {
-    setSaving(true);
+  const years = parseInt(age, 10);
+  const number = phoneNumber(phone);
+  const problems = {
+    name: name.trim() ? '' : 'Please enter your name.',
+    phone: number ? '' : phone.trim() ? 'Enter a 10-digit mobile number, or start with + and your country code.' : 'Please enter your phone number.',
+    age: years >= 1 && years <= 120 ? '' : 'Please enter your age.',
+    gender: gender ? '' : 'Please choose one.',
+    state: state ? '' : 'Please choose your state.',
+    nationality: nationality.trim() ? '' : 'Please enter your nationality.',
+  };
+  const incomplete = Object.values(problems).some(Boolean);
+  const problem = (field: keyof typeof problems) => (checked && problems[field]
+    ? <Text style={styles.problem} testID={`problem-${field}`} accessibilityLiveRegion="polite">{problems[field]}</Text> : null);
+
+  const submit = async () => {
+    setChecked(true);
     setFailed(false);
+    if (incomplete) return;
+    setSaving(true);
     try {
-      await updateProfile(values);
+      await updateProfile({ name: name.trim(), phone: number, age: years, gender, sex: gender, state, nationality: nationality.trim() });
       leave();
     } catch {
       setFailed(true);
     } finally { setSaving(false); }
   };
-  const years = parseInt(age, 10);
-  const submit = () => save({
-    name: name.trim(), age: years > 0 ? years : null, gender, sex: gender, state, nationality: nationality.trim(),
-  });
+  // For someone who signed in with the wrong account, as this page cannot be skipped
+  const signOut = async () => { await logout(); router.replace('/(auth)/login'); };
 
   return (
     <Screen testID="profile-setup-screen" bottom>
@@ -61,15 +78,21 @@ function ProfileForm({ user }: { user: User }) {
           {editing ? null : (
             <View style={{ marginBottom: spacing.sm }}>
               <Text style={styles.title} accessibilityRole="header">Tell us about yourself</Text>
-              <Text style={styles.subtitle}>All of this is optional. You can change it any time in Profile.</Text>
+              <Text style={styles.subtitle}>Please fill in every detail. You can change them any time in Profile.</Text>
             </View>
           )}
 
           <Text style={[styles.label, editing && { marginTop: 0 }]}>Name</Text>
           <TextInput testID="profile-name-input" value={name} onChangeText={setName} placeholder="Your name" placeholderTextColor={colors.muted} style={styles.input} textContentType="name" autoComplete="name" maxLength={80} />
+          {problem('name')}
+
+          <Text style={styles.label}>Phone number</Text>
+          <TextInput testID="profile-phone-input" value={phone} onChangeText={setPhone} placeholder="98765 43210" placeholderTextColor={colors.muted} keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel" maxLength={20} style={styles.input} />
+          {problem('phone')}
 
           <Text style={styles.label}>Age</Text>
           <TextInput testID="profile-age-input" value={age} onChangeText={(t) => setAge(t.replace(/\D/g, ''))} placeholder="28" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={3} style={styles.input} />
+          {problem('age')}
 
           <Text style={styles.label}>Gender</Text>
           <View style={styles.wrap}>
@@ -79,21 +102,25 @@ function ProfileForm({ user }: { user: User }) {
               </Pressable>
             ))}
           </View>
+          {problem('gender')}
 
           <Text style={styles.label}>State</Text>
           <Pressable testID="profile-state" onPress={() => setChoosing(true)} accessibilityRole="button" accessibilityLabel={`State, ${state || 'not chosen'}`} style={[styles.input, styles.select]}>
             <Text style={[styles.selectText, !state && { color: colors.muted }]}>{state || 'Choose your state'}</Text>
             <Ionicons name="chevron-down" size={18} color={colors.muted} />
           </Pressable>
+          {problem('state')}
 
           <Text style={styles.label}>Nationality</Text>
           <TextInput testID="profile-nationality-input" value={nationality} onChangeText={setNationality} style={styles.input} maxLength={60} />
+          {problem('nationality')}
 
+          {checked && incomplete ? <Text style={styles.error}>Please complete the details marked above.</Text> : null}
           {failed ? <Text style={styles.error}>Your details were not saved. Please check your internet and try again.</Text> : null}
-          <Button title={editing ? 'Save' : 'Continue'} onPress={submit} loading={saving} disabled={!name.trim()} testID="profile-submit-btn" style={{ minHeight: 56, marginTop: spacing.xl }} />
+          <Button title={editing ? 'Save' : 'Continue'} onPress={submit} loading={saving} testID="profile-submit-btn" style={{ minHeight: 56, marginTop: spacing.xl }} />
           {editing ? null : (
-            <Pressable testID="profile-skip" onPress={() => save({ name: name.trim() || 'Seeker' })} disabled={saving} accessibilityRole="button" style={styles.skip}>
-              <Text style={styles.skipText}>Skip for now</Text>
+            <Pressable testID="profile-sign-out" onPress={signOut} disabled={saving} accessibilityRole="button" style={styles.signOut}>
+              <Text style={styles.signOutText}>Sign out</Text>
             </Pressable>
           )}
         </ScrollView>
@@ -131,8 +158,9 @@ const styles = StyleSheet.create({
   select: { flexDirection: 'row', alignItems: 'center' },
   selectText: { flex: 1, fontSize: 17, color: colors.onSurface },
   error: { color: colors.error, fontSize: 15, lineHeight: 22, marginTop: spacing.md },
-  skip: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm },
-  skipText: { fontSize: 16, fontWeight: '600', color: colors.mutedStrong },
+  problem: { color: colors.error, fontSize: 14, lineHeight: 20, marginTop: 6 },
+  signOut: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: spacing.sm },
+  signOutText: { fontSize: 16, fontWeight: '600', color: colors.mutedStrong },
   option: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: colors.divider },
   optionText: { fontSize: 17, color: colors.onSurface },
 });

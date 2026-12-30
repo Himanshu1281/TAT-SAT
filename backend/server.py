@@ -144,7 +144,9 @@ class VerifyOtpBody(BaseModel):
 
 
 class ProfileUpdate(BaseModel):
+    """The app asks for all of these. They stay optional here for versions up to 1.0.14, which let people skip."""
     name: Optional[str] = None
+    phone: Optional[str] = Field(default=None, pattern=r"^\+[1-9][0-9]{7,14}$")
     age: Optional[int] = None
     sex: Optional[str] = None
     gender: Optional[str] = None
@@ -1335,6 +1337,8 @@ class AdminList:
 
 @api.get("/admin/users")
 async def admin_users(listing: AdminList = Depends(), admin: dict = Depends(require_admin)):
+    if re.fullmatch(r"\+?[\d\s()-]{4,}", listing.q):  # a phone number, stored without spaces
+        listing.q = re.sub(r"[\s()-]", "", listing.q)
     return await listing.find(db.users, ["name", "email", "phone", "identifier", "state"], "created_at")
 
 

@@ -23,7 +23,7 @@ def ask(monkeypatch):
 
     async def seed():
         await db.users.insert_many([
-            {"id": f"u{i:03}", "name": f"Seeker {i}", "email": f"s{i}@example.com", "state": "Goa" if i < 3 else "Kerala",
+            {"id": f"u{i:03}", "name": f"Seeker {i}", "email": f"s{i}@example.com", "phone": f"+9198765432{i:02}", "state": "Goa" if i < 3 else "Kerala",
              "created_at": START + timedelta(days=i)} for i in range(45)
         ])
         # All asked at the same moment, as an import would do
@@ -64,6 +64,7 @@ def test_search(ask):
     assert ask("users", q=" S44@EXAMPLE ") == (["u044"], 1)
     assert ask("users", q="goa")[1] == 3
     assert ask("users", q="kerala", page=3, per_page=20) == (["u004", "u003"], 42)
+    assert ask("users", q="+91 98765 43207") == ask("users", q="98765-43207") == (["u007"], 1)
     assert ask("users", q=".*") == ([], 0)  # taken literally
     assert ask("qa", q="answer 7") == (["q007"], 1)
     assert ask("guru-messages", q="(slowly)", per_page=5)[1] == 60  # beyond the 50 the app shows
