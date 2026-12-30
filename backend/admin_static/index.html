@@ -31,7 +31,7 @@
     width: 240px; background: #101828; color: #fff;
     padding: 24px 16px; display: flex; flex-direction: column; gap: 8px;
   }
-  .brand {
+  .sidebar .brand {
     font-family: 'Cormorant Garamond', Georgia, serif;
     font-size: 24px; letter-spacing: 4px; color: var(--brand);
     margin-bottom: 4px;
@@ -87,6 +87,15 @@
   .message-item p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
   .message-item .time { font-size: 10px; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; margin-top: 6px; display: block; }
 
+  .list { transition: opacity .15s; overflow-x: auto; }
+  .list.busy { opacity: .5; }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+  .pager nav { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .pager button { min-width: 36px; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface2); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+  .pager button:hover:not(:disabled) { border-color: var(--brand); }
+  .pager button[aria-current] { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+  .pager button:disabled { opacity: .4; cursor: not-allowed; }
+
   /* Login */
   .login-shell { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #FFF6E1 0%, #F7F6F2 100%); }
   .login-card { background: #fff; padding: 40px 32px; border-radius: 24px; box-shadow: 0 12px 40px rgba(26,26,26,.08); text-align: center; width: min(400px, 92vw); }
@@ -104,7 +113,7 @@
   @media (max-width: 720px) {
     .app { flex-direction: column; }
     .sidebar { width: 100%; flex-direction: row; overflow-x: auto; padding: 12px; gap: 4px; }
-    .brand, .brand-sub { display: none; }
+    .sidebar .brand, .sidebar .brand-sub { display: none; }
     .nav-btn { padding: 8px 12px; white-space: nowrap; }
     .main { padding: 20px 16px; }
     th, td { padding: 10px 12px; font-size: 13px; }
@@ -135,7 +144,7 @@
     <button class="nav-btn" data-tab="qa">💬 Q &amp; A <span id="qa-badge" class="nav-badge" style="display:none">0</span></button>
     <button class="nav-btn" data-tab="guru">📜 Message from Guruji</button>
     <div style="flex:1"></div>
-    <div class="brand-sub" style="margin: 0">v1.0</div>
+    <div class="brand-sub" style="margin: 0">v1.1</div>
   </aside>
 
   <main class="main">
@@ -151,10 +160,11 @@
     <section id="tab-users">
       <div class="card">
         <div class="toolbar">
-          <input class="search" id="user-search" placeholder="Search by name, email, or phone…" />
-          <button class="btn" id="user-refresh">Refresh</button>
+          <input class="search" id="users-search" type="search" aria-label="Search users" placeholder="Search by name, email, phone or state…" />
+          <button class="btn" id="users-refresh">Refresh</button>
         </div>
-        <div id="users-body"></div>
+        <div id="users-body" class="list"></div>
+        <div id="users-pager"></div>
       </div>
     </section>
 
@@ -163,12 +173,14 @@
     <section id="tab-qa" style="display:none">
       <div class="card">
         <div class="toolbar">
+          <input class="search" id="qa-search" type="search" aria-label="Search questions" placeholder="Search questions, answers or names…" />
           <label style="display:flex; gap:6px; align-items:center; font-size:13px; color:var(--muted); cursor:pointer;">
             <input type="checkbox" id="qa-only-unanswered" /> Only unanswered
           </label>
-          <button class="btn" id="qa-refresh" style="margin-left:auto">Refresh</button>
+          <button class="btn" id="qa-refresh">Refresh</button>
         </div>
-        <div id="qa-body"></div>
+        <div id="qa-body" class="list"></div>
+        <div id="qa-pager"></div>
       </div>
     </section>
 
@@ -190,7 +202,12 @@
       </div>
       <h2 style="font-family:'Cormorant Garamond', Georgia, serif; font-weight:700; margin: 24px 0 12px;">Recently Published</h2>
       <div class="card">
-        <div class="messages-list" id="guru-list"></div>
+        <div class="toolbar">
+          <input class="search" id="guru-search" type="search" aria-label="Search messages" placeholder="Search by title or message…" />
+          <button class="btn" id="guru-refresh">Refresh</button>
+        </div>
+        <div id="guru-body-list" class="list"></div>
+        <div id="guru-pager"></div>
       </div>
     </section>
   </main>
@@ -210,14 +227,17 @@ const toast = (msg, ms=2200) => {
   setTimeout(() => el.classList.remove('show'), ms);
 };
 
-async function apiFetch(path, opts={}) {
+const apiFetch = async (path, opts) => (await apiFetchFull(path, opts)).data;
+
+/** The reply, plus how many rows match in all when the path is a list. */
+async function apiFetchFull(path, opts={}) {
   const headers = Object.assign({'Content-Type':'application/json'}, opts.headers||{});
   if (TOKEN) headers['Authorization'] = 'Bearer ' + TOKEN;
   const res = await fetch(API + path, Object.assign({}, opts, { headers }));
   const text = await res.text();
   let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) throw new Error((data && data.detail) || ('HTTP ' + res.status));
-  return data;
+  return { data, total: Number(res.headers.get('X-Total-Count')) || 0 };
 }
 
 function showLogin(errMsg) {
@@ -276,7 +296,8 @@ $('google-signin').onclick = async () => {
     showLogin(e.message || 'Google sign-in failed.');
   }
 };
-$('logout-btn').onclick = () => { localStorage.removeItem(TOKEN_KEY); TOKEN = null; showLogin(); };
+// Reloading also clears the lists, searches and unsent replies of whoever was signed in
+$('logout-btn').onclick = () => { localStorage.removeItem(TOKEN_KEY); location.reload(); };
 
 // Tabs
 document.querySelectorAll('.nav-btn').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
@@ -284,45 +305,82 @@ function switchTab(name) {
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   ['users','qa','guru'].forEach(t => $('tab-' + t).style.display = t === name ? 'block' : 'none');
   $('page-title').textContent = ({users:'Users', qa:'Q & A', guru:'Message from Guruji'})[name];
-  if (name === 'users') loadUsers();
-  if (name === 'qa') loadQa();
-  if (name === 'guru') loadGuru();
+  ({ users, qa, guru })[name].load();
+}
+
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+// Lists with search and pages. Expects #<id>-search, #<id>-refresh and #<id>-pager on the page.
+const PER_PAGE = 20;
+function makeList({ id, path, body, empty, render, params = () => ({}) }) {
+  const list = $(body), pager = $(id + '-pager'), search = $(id + '-search');
+  let page = 1, request = 0;
+
+  async function load(toPage = page) {
+    const mine = ++request;
+    page = toPage;
+    const q = search.value.trim();
+    if (!list.innerHTML) list.innerHTML = '<div class="empty">Loading…</div>';
+    list.classList.add('busy');
+    try {
+      const { data: rows, total } = await apiFetchFull(path + '?' + new URLSearchParams({ q, page, per_page: PER_PAGE, ...params() }));
+      if (mine !== request) return; // a newer search or page was asked for meanwhile
+      const pages = Math.max(1, Math.ceil(total / PER_PAGE));
+      if (page > pages) return load(pages);
+      list.innerHTML = rows.length ? render(rows) : `<div class="empty">${q ? `Nothing found for “${escapeHtml(q)}”.` : empty}</div>`;
+      showPager(rows.length, total, pages);
+    } catch (e) {
+      if (mine !== request) return;
+      list.innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+      pager.innerHTML = '';
+    }
+    list.classList.remove('busy');
+  }
+
+  function showPager(count, total, pages) {
+    if (!total) return pager.innerHTML = '';
+    const first = (page - 1) * PER_PAGE + 1;
+    const button = (to, label, attrs = '') => `<button type="button" data-page="${to}" ${attrs}>${label}</button>`;
+    // First, last and the pages around the current one, with … for the gaps
+    const near = [...new Set([1, page - 1, page, page + 1, pages])].filter(n => n >= 1 && n <= pages);
+    const numbers = near.map((n, i) => (i && n - near[i - 1] > 1 ? '<span>…</span>' : '')
+      + button(n, n, `aria-label="Page ${n}"` + (n === page ? ' aria-current="page"' : ''))).join('');
+    pager.innerHTML = `<div class="pager"><span>${first}–${first + count - 1} of ${total}</span>${pages > 1 ? `<nav aria-label="Pages">${
+      button(page - 1, 'Previous', page === 1 ? 'disabled' : '')}${numbers}${button(page + 1, 'Next', page === pages ? 'disabled' : '')}</nav>` : ''}</div>`;
+  }
+
+  pager.onclick = async (ev) => {
+    const b = ev.target.closest('button[data-page]');
+    if (!b) return;
+    await load(Number(b.dataset.page));
+    list.closest('.card').scrollIntoView({ block: 'start' });
+  };
+  search.addEventListener('input', debounce(() => load(1), 300));
+  $(id + '-refresh').onclick = () => load();
+  return { load };
 }
 
 // Users
-$('user-refresh').onclick = () => loadUsers();
-$('user-search').addEventListener('input', debounce(() => loadUsers(), 300));
-function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
-
-async function loadUsers() {
-  const q = $('user-search').value.trim();
-  $('users-body').innerHTML = '<div class="empty">Loading…</div>';
-  try {
-    const rows = await apiFetch('/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
-    if (!rows.length) return $('users-body').innerHTML = '<div class="empty">No users found.</div>';
-    $('users-body').innerHTML = renderTable(
-      ['Name','Contact','Login','Signup','State'],
-      rows.map(u => [
-        `<b>${escapeHtml(u.name || 'Seeker')}</b>${u.gender ? `<div style="font-size:11px;color:var(--muted)">${escapeHtml(u.gender)}${u.age ? ' · ' + u.age : ''}</div>` : ''}`,
-        `<div>${escapeHtml(u.email || u.phone || u.identifier)}</div>`,
-        `<span class="pill ${u.method === 'google' ? 'google' : u.method === 'phone' ? 'phone' : 'email'}">${escapeHtml((u.method || 'email').toUpperCase())}</span>`,
-        u.created_at ? new Date(u.created_at).toLocaleDateString() : '—',
-        `${escapeHtml(u.state || '—')}<div style="font-size:11px;color:var(--muted)">${escapeHtml(u.nationality || '')}</div>`
-      ])
-    );
-  } catch (e) { $('users-body').innerHTML = `<div class="empty">${e.message}</div>`; }
-}
+const users = makeList({
+  id: 'users', path: '/admin/users', body: 'users-body', empty: 'No users yet.',
+  render: (rows) => renderTable(
+    ['Name','Contact','Login','Signup','State'],
+    rows.map(u => [
+      `<b>${escapeHtml(u.name || 'Seeker')}</b>${u.gender ? `<div style="font-size:11px;color:var(--muted)">${escapeHtml(u.gender)}${u.age ? ' · ' + escapeHtml(u.age) : ''}</div>` : ''}`,
+      `<div>${escapeHtml(u.email || u.phone || u.identifier)}</div>`,
+      `<span class="pill ${u.method === 'google' ? 'google' : u.method === 'phone' ? 'phone' : 'email'}">${escapeHtml((u.method || 'email').toUpperCase())}</span>`,
+      u.created_at ? new Date(u.created_at).toLocaleDateString() : '—',
+      `${escapeHtml(u.state || '—')}<div style="font-size:11px;color:var(--muted)">${escapeHtml(u.nationality || '')}</div>`
+    ])
+  ),
+});
 
 // QA
-$('qa-refresh').onclick = () => loadQa();
-$('qa-only-unanswered').onchange = () => loadQa();
-async function loadQa() {
-  const only = $('qa-only-unanswered').checked;
-  $('qa-body').innerHTML = '<div class="empty">Loading…</div>';
-  try {
-    const rows = await apiFetch('/admin/qa' + (only ? '?only_unanswered=true' : ''));
-    if (!rows.length) return $('qa-body').innerHTML = '<div class="empty">No questions.</div>';
-    $('qa-body').innerHTML = '<div style="padding:8px 16px 16px">' + rows.map(r => `
+const drafts = {}; // replies being typed, kept while searching or changing page
+const qa = makeList({
+  id: 'qa', path: '/admin/qa', body: 'qa-body', empty: 'No questions.',
+  params: () => ($('qa-only-unanswered').checked ? { only_unanswered: true } : {}),
+  render: (rows) => '<div style="padding:8px 16px 16px">' + rows.map(r => `
       <div style="padding: 16px; border-bottom: 1px solid var(--border);">
         <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px;">
           <div><b style="font-family:'Cormorant Garamond', Georgia, serif; font-size:17px">Q.</b> ${escapeHtml(r.question)}</div>
@@ -331,18 +389,19 @@ async function loadQa() {
         <div style="color:var(--muted); font-size:12px; margin-top:4px">— ${escapeHtml(r.user_name || 'Seeker')}</div>
         ${r.answer ? `<div class="qa-answer">${escapeHtml(r.answer)}</div>` : `
           <div class="qa-reply-row">
-            <textarea id="reply-${r.id}" placeholder="Type Guruji's answer…"></textarea>
+            <textarea id="reply-${r.id}" data-draft="${r.id}" placeholder="Type Guruji's answer…">${escapeHtml(drafts[r.id])}</textarea>
             <button class="btn brand" onclick="replyQa('${r.id}')">Reply</button>
           </div>`
         }
-      </div>`).join('') + '</div>';
-  } catch (e) { $('qa-body').innerHTML = `<div class="empty">${e.message}</div>`; }
-}
+      </div>`).join('') + '</div>',
+});
+$('qa-only-unanswered').onchange = () => qa.load(1);
+$('qa-body').addEventListener('input', (ev) => { if (ev.target.dataset.draft) drafts[ev.target.dataset.draft] = ev.target.value; });
 window.replyQa = async (id) => {
   const ta = document.getElementById('reply-' + id);
   const answer = (ta.value || '').trim();
   if (!answer) return toast('Type a reply first.');
-  try { await apiFetch('/admin/qa/' + id + '/reply', { method: 'POST', body: JSON.stringify({ answer }) }); toast('Reply sent 🙏'); loadQa(); refreshBadges(); }
+  try { await apiFetch('/admin/qa/' + id + '/reply', { method: 'POST', body: JSON.stringify({ answer }) }); delete drafts[id]; toast('Reply sent 🙏'); qa.load(); refreshBadges(); }
   catch (e) { toast(e.message); }
 };
 
@@ -361,28 +420,24 @@ $('guru-form').onsubmit = async (ev) => {
       ? `Published · notification sent to ${res.push_sent_to} phone${res.push_sent_to === 1 ? '' : 's'}`
       : 'Published · notifications are not set up on the server yet');
     $('guru-title').value = ''; $('guru-body').value = ''; $('guru-cover').value = '';
-    loadGuru();
+    $('guru-search').value = ''; guru.load(1);
   } catch (e) { toast(e.message); $('guru-status').textContent = e.message; }
   btn.disabled = false; btn.textContent = 'Publish & Send Push';
 };
-async function loadGuru() {
-  $('guru-list').innerHTML = '<div class="empty">Loading…</div>';
-  try {
-    const rows = await apiFetch('/guru/messages');
-    if (!rows.length) return $('guru-list').innerHTML = '<div class="empty">No messages yet.</div>';
-    $('guru-list').innerHTML = rows.map(m => `
+const guru = makeList({
+  id: 'guru', path: '/admin/guru-messages', body: 'guru-body-list', empty: 'No messages yet.',
+  render: (rows) => '<div class="messages-list" style="padding-top:16px">' + rows.map(m => `
       <div class="message-item">
         <h3>${escapeHtml(m.title)}</h3>
         <p>${escapeHtml(m.body)}</p>
         <span class="time">${m.published_at ? new Date(m.published_at).toLocaleString() : ''}</span>
-      </div>`).join('');
-  } catch (e) { $('guru-list').innerHTML = `<div class="empty">${e.message}</div>`; }
-}
+      </div>`).join('') + '</div>',
+});
 
 async function refreshBadges() {
   try {
-    const qa = await apiFetch('/admin/qa?only_unanswered=true');
-    const b = $('qa-badge'); if (qa.length > 0) { b.textContent = qa.length; b.style.display = 'inline-block'; } else b.style.display = 'none';
+    const { total } = await apiFetchFull('/admin/qa?only_unanswered=true&per_page=1');
+    const b = $('qa-badge'); if (total > 0) { b.textContent = total; b.style.display = 'inline-block'; } else b.style.display = 'none';
   } catch {}
 }
 

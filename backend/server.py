@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header, Query, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -1308,31 +1308,47 @@ async def admin_whoami(user: dict = Depends(require_admin)):
     return {"ok": True, "email": user.get("email"), "name": user.get("name")}
 
 
+class AdminList:
+    """Search and paging shared by the admin lists, newest first. The number of matches is sent as X-Total-Count."""
+
+    def __init__(
+        self,
+        response: Response,
+        q: str = Query("", max_length=200),
+        page: int = Query(1, ge=1, le=100_000),
+        per_page: int = Query(20, ge=1, le=100),
+    ):
+        self.response, self.q, self.page, self.per_page = response, q.strip(), page, per_page
+
+    async def find(self, collection, fields: list, date: str, only: Optional[dict] = None) -> list:
+        parts = [only] if only else []
+        if self.q:
+            rx = {"$regex": re.escape(self.q), "$options": "i"}
+            parts.append({"$or": [{f: rx} for f in fields]})
+        query = {"$and": parts} if parts else {}
+        self.response.headers["X-Total-Count"] = str(await collection.count_documents(query))
+        # "id" settles equal dates, so nothing is repeated or skipped between pages
+        cursor = collection.find(query, {"_id": 0}).sort([(date, -1), ("id", 1)])
+        rows = await cursor.skip((self.page - 1) * self.per_page).limit(self.per_page).to_list(self.per_page)
+        return [{k: iso(v) if isinstance(v, datetime) else v for k, v in r.items()} for r in rows]
+
+
 @api.get("/admin/users")
-async def admin_users(q: Optional[str] = None, admin: dict = Depends(require_admin)):
-    query: dict = {}
-    if q:
-        rx = {"$regex": re.escape(q), "$options": "i"}
-        query["$or"] = [{"name": rx}, {"email": rx}, {"phone": rx}, {"identifier": rx}]
-    rows = await db.users.find(query, {"_id": 0}).sort("created_at", -1).to_list(500)
-    for r in rows:
-        if isinstance(r.get("created_at"), datetime):
-            r["created_at"] = iso(r["created_at"])
-        if r.get("last_active_date") and isinstance(r["last_active_date"], datetime):
-            r["last_active_date"] = iso(r["last_active_date"])
-    return rows
+async def admin_users(listing: AdminList = Depends(), admin: dict = Depends(require_admin)):
+    return await listing.find(db.users, ["name", "email", "phone", "identifier", "state"], "created_at")
 
 
 @api.get("/admin/qa")
-async def admin_qa_list(only_unanswered: bool = False, admin: dict = Depends(require_admin)):
-    q: dict = {}
-    if only_unanswered:
-        q["$or"] = [{"answer": None}, {"answer": ""}]
-    rows = await db.qa.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
-    for r in rows:
-        if isinstance(r.get("created_at"), datetime):
-            r["created_at"] = iso(r["created_at"])
-    return rows
+async def admin_qa_list(
+    only_unanswered: bool = False, listing: AdminList = Depends(), admin: dict = Depends(require_admin)
+):
+    unanswered = {"$or": [{"answer": None}, {"answer": ""}]} if only_unanswered else None
+    return await listing.find(db.qa, ["question", "answer", "user_name"], "created_at", only=unanswered)
+
+
+@api.get("/admin/guru-messages")
+async def admin_guru_list(listing: AdminList = Depends(), admin: dict = Depends(require_admin)):
+    return await listing.find(db.guru_messages, ["title", "body"], "published_at")
 
 
 class QaReplyBody(BaseModel):
