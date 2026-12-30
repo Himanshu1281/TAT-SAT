@@ -1,4 +1,4 @@
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Image } from 'expo-image';
 import { api } from '@/src/api/client';
 import { Button, Card, IconButton, LoadFailed, Screen, SectionTitle, Skeletons, TopBar } from '@/src/components/ui';
@@ -12,6 +12,7 @@ const SOCIAL_ICON: Record<string, any> = {
 };
 
 export default function Community() {
+  const { width } = useWindowDimensions();
   const { data: info, failed, reload } = useLoad<any>(() => api.get('/community/info'));
   // Apple does not allow links to buy e-books or online courses outside the App Store's own payment
   const courses = Platform.OS === 'ios' ? [] : info?.courses || [];
@@ -23,7 +24,7 @@ export default function Community() {
       {failed ? <LoadFailed onRetry={reload} /> : !info ? <Skeletons count={3} height={180} /> : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing.xxl }}>
           <View style={styles.hero}>
-            <Image source={photo(info.hero_image)} style={{ width: '100%', height: 190 }} contentFit="cover" transition={200} />
+            <Image source={photo(info.hero_image)} style={{ width: '100%', height: Math.max(190, Math.min(width * 0.45, 340)) }} contentFit="cover" transition={200} />
             <View style={{ padding: 20 }}>
               <Text style={styles.heroTitle}>{info.name}</Text>
               <Text style={styles.heroBody}>{info.tagline}</Text>

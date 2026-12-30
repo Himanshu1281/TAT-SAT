@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Linking, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
@@ -14,6 +14,7 @@ const STREAMS_URL = 'https://www.youtube.com/@Aathmanawarenesscentre/streams';
 
 export default function SatsangTab() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
   const [kind, setKind] = useState<Kind>('satsang');
   const { data, failed, refreshing, refresh, reload } = useLoad(async () => {
     const [sessions, channel, current] = await Promise.all([
@@ -50,7 +51,7 @@ export default function SatsangTab() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.brand} colors={[colors.brand]} />}
         >
           <View style={styles.hero} testID="aathman-channel-card">
-            <Image source={photo(GURUJI_IMAGE)} style={styles.heroImg} contentFit="cover" contentPosition={{ top: '30%', left: '50%' }} transition={200} />
+            <Image source={photo(GURUJI_IMAGE)} style={[styles.heroImg, { height: Math.max(230, Math.min(width * 0.55, 380)) }]} contentFit="cover" contentPosition={{ top: '30%', left: '50%' }} transition={200} />
             {live ? <Text style={styles.live}>Live now</Text> : null}
             <View style={{ padding: 20 }}>
               <Text style={styles.heroTitle} numberOfLines={2}>{live ? data.current.title || 'Guruji is live' : 'Sit with Guruji'}</Text>
@@ -92,7 +93,7 @@ export default function SatsangTab() {
 
 const styles = StyleSheet.create({
   hero: { marginHorizontal: spacing.lg, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceInverse },
-  heroImg: { width: '100%', height: 230 },
+  heroImg: { width: '100%' },
   live: { position: 'absolute', top: 20, left: 20, overflow: 'hidden', backgroundColor: colors.error, color: '#FFFFFF', fontSize: 13, fontWeight: '700', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
   heroTitle: { fontFamily: fonts.display, fontSize: 26, lineHeight: 32, fontWeight: '700', color: '#FFFFFF' },
   heroBody: { fontSize: 15, lineHeight: 22, color: 'rgba(255,255,255,0.85)', marginTop: 4 },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -23,7 +23,12 @@ const MALA = 108;
 const SAVE_AFTER_MS = 3000;
 
 export default function MantraJaap() {
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
+  const short = height < 660;
+  // Room for four lines at the reader's own text size; anything longer scrolls
+  const line = short ? 21 : 26;
+  const bigger = Math.min(fontScale, short ? 1.15 : 1.3);
+  const [space, setSpace] = useState(0);
   const [count, setCount] = useState(0);
   const [selected, setSelected] = useState('shiva');
   const [custom, setCustom] = useState('');
@@ -99,7 +104,8 @@ export default function MantraJaap() {
     setEditing(false);
   };
 
-  const ring = Math.min(width - 40, height * 0.44, 360);
+  // The beads take the room the rest of the page leaves, so small phones see all of it
+  const ring = Math.min(width - 40, space, height * 0.44, 360);
 
   return (
     <Screen dark bottom testID="mantra-screen">
@@ -111,10 +117,12 @@ export default function MantraJaap() {
         </Pressable>
       </Chips>
 
-      <View style={styles.words}><Text style={styles.wordsText} numberOfLines={4} adjustsFontSizeToFit>{mantra.text}</Text></View>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 0, height: line * 4 * Math.max(1, bigger) + 8 }} contentContainerStyle={styles.words} showsVerticalScrollIndicator={false}>
+        <Text style={[styles.wordsText, { fontSize: short ? 16 : 19, lineHeight: line }]} maxFontSizeMultiplier={short ? 1.15 : 1.3}>{mantra.text}</Text>
+      </ScrollView>
 
-      <View style={{ alignItems: 'center' }}>
-        <BeadRing diameter={ring} count={MALA} lit={inMala}>
+      <View style={styles.beads} onLayout={(e) => setSpace(Math.floor(e.nativeEvent.layout.height))}>
+        {ring > 0 ? <BeadRing diameter={ring} count={MALA} lit={inMala}>
           <Pressable
             testID="mantra-tap"
             onPress={tap}
@@ -122,15 +130,14 @@ export default function MantraJaap() {
             accessibilityLabel={`Chant. ${inMala} of ${MALA}`}
             style={({ pressed }) => [styles.tap, { borderRadius: ring / 2 }, pressed && { backgroundColor: 'rgba(255,186,61,0.18)' }]}
           >
-            <Text style={styles.count} allowFontScaling={false}>{inMala}</Text>
-            <Text style={styles.of}>of {MALA}</Text>
-            <Text style={styles.hint}>{inMala === MALA ? 'Mala complete 🌸' : 'Tap to chant'}</Text>
+            <Text style={[styles.count, ring < 260 && { fontSize: ring * 0.26, lineHeight: ring * 0.3 }]} allowFontScaling={false}>{inMala}</Text>
+            <Text style={styles.of} maxFontSizeMultiplier={1.2}>of {MALA}</Text>
+            <Text style={[styles.hint, ring < 260 && { marginTop: 2 }]} maxFontSizeMultiplier={1.2}>{inMala === MALA ? 'Mala complete 🌸' : 'Tap to chant'}</Text>
           </Pressable>
-        </BeadRing>
+        </BeadRing> : null}
       </View>
 
-      <View style={{ flex: 1 }} />
-      <View style={styles.totals}>
+      <View style={[styles.totals, short && { paddingVertical: 4 }]}>
         <Total value={count} label={count === 1 ? 'chant' : 'chants'} />
         <View style={styles.divider} />
         <Total value={malas} label={malas === 1 ? 'mala' : 'malas'} />
@@ -180,8 +187,9 @@ function Total({ value, label }: { value: number; label: string }) {
 const styles = StyleSheet.create({
   add: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.brand },
   addText: { color: colors.brand, fontSize: 14, fontWeight: '600' },
-  words: { height: 112, justifyContent: 'center', paddingHorizontal: spacing.lg },
-  wordsText: { fontFamily: fonts.display, fontSize: 19, lineHeight: 26, color: colors.brand, textAlign: 'center' },
+  words: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: spacing.lg },
+  wordsText: { fontFamily: fonts.display, color: colors.brand, textAlign: 'center' },
+  beads: { flex: 1, alignItems: 'center', paddingBottom: spacing.sm },
   tap: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.05)' },
   count: { fontFamily: fonts.display, fontSize: 76, lineHeight: 84, fontWeight: '700', color: night.text },
   of: { fontSize: 16, color: night.textSoft },

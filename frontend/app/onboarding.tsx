@@ -28,7 +28,8 @@ export default function Onboarding() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }} testID="onboarding-screen">
-      <StatusBar style="dark" />
+      {/* The last photo is dark */}
+      <StatusBar style={last ? 'light' : 'dark'} />
       <ScrollView
         ref={pages}
         horizontal

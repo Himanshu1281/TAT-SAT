@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import { api } from '@/src/api/client';
@@ -16,6 +16,8 @@ const CATEGORIES = [
 
 export default function MeditationTab() {
   const router = useRouter();
+  // Half the row, so the cards line up with the edges on every screen and a lone last card stays half wide
+  const half = (useWindowDimensions().width - spacing.lg * 2 - spacing.md) / 2;
   const [category, setCategory] = useState('All');
   const { data, failed, refreshing, refresh, reload } = useLoad<any[]>(() => api.get('/meditations'));
   const rows = (data || []).filter((m) => category === 'All' || m.category === category.toLowerCase());
@@ -51,8 +53,7 @@ export default function MeditationTab() {
               title={item.title}
               minutes={item.duration_minutes}
               onPress={() => router.push({ pathname: '/meditation-player', params: { id: item.id } })}
-              // Half width even when a row has only one card
-              style={{ flex: 1, maxWidth: '48%', height: 190 }}
+              style={{ width: half, height: 190 }}
             />
           )}
         />

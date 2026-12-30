@@ -119,7 +119,7 @@ export default function DiaryTab() {
 }
 
 const styles = StyleSheet.create({
-  strip: { flexGrow: 0, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
+  strip: { flexGrow: 0, flexShrink: 0, paddingBottom: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
   day: { width: 50, height: 70, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' },
   dayOn: { backgroundColor: colors.onSurface, borderColor: colors.onSurface },
   weekday: { fontSize: 12, fontWeight: '600', color: colors.muted },
