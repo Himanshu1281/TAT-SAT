@@ -47,3 +47,13 @@ def user_session(api_client, base_url):
 @pytest.fixture(scope="session")
 def auth_headers(user_session):
     return {"Authorization": f"Bearer {user_session['token']}", "Content-Type": "application/json"}
+
+
+@pytest.fixture(autouse=True)
+def nothing_remembered():
+    """Tests that use the server in memory each start with an empty database, so nothing may be remembered."""
+    import sys
+
+    if "server" in sys.modules:
+        sys.modules["server"].shared.clear()
+    yield

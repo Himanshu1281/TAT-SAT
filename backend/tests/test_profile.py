@@ -58,7 +58,8 @@ def test_hidden_name_on_the_leaderboard(save):
     save(name="Asha", state="Kerala", hide_name=True)
     asyncio.run(server.db.users.insert_one({"id": "u2", "name": "Ravi", "state": "Goa"}))
     for uid in ("u1", "u2"):
-        asyncio.run(server.db.mantras.insert_one({"user_id": uid, "count": 108}))
+        headers = {"Authorization": "Bearer " + server.make_token(uid)}
+        TestClient(server.app).post("/api/mantra/increment", json={"count": 108}, headers=headers)
 
     def names(uid):
         headers = {"Authorization": "Bearer " + server.make_token(uid)}

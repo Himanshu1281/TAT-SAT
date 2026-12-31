@@ -20,6 +20,7 @@ import jwt as pyjwt
 
 from apple import AppleServices, load_apple_key
 from push import FcmSender, load_service_account
+from shared import RateLimit, SharedContent
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -52,6 +53,10 @@ FIREBASE_WEB_API_KEY = os.environ.get('FIREBASE_WEB_API_KEY', '')
 FIREBASE_JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
 
 # Service account key (JSON) allowed to send Firebase notifications. Secret; push is off without it.
+# Content that is the same for everyone. Forget it after changing it in the database.
+shared = SharedContent()
+# Far above normal use, even when a phone sends many records made offline. The app keeps refused records and tries again.
+user_limit = RateLimit(per_minute=600)
 fcm = FcmSender(load_service_account(os.environ.get('FCM_SERVICE_ACCOUNT_JSON', '')))
 apple = AppleServices(load_apple_key(os.environ))
 
@@ -95,6 +100,8 @@ async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depen
         user_id = payload.get("sub")
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if not user_limit.allows(user_id):
+        raise HTTPException(429, "Too many requests. Please try again in a minute.", headers={"Retry-After": "60"})
     user = await db.users.find_one({"id": user_id}, {"_id": 0})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
@@ -604,8 +611,7 @@ async def list_meditations(category: Optional[str] = None):
     q = {}
     if category and category.lower() != "all":
         q["category"] = category.lower()
-    rows = await db.meditations.find(q, {"_id": 0}).to_list(200)
-    return rows
+    return await shared.get(f"meditations:{q}", lambda: db.meditations.find(q, {"_id": 0}).to_list(200))
 
 
 @api.post("/meditation/complete")
@@ -619,6 +625,7 @@ async def complete_meditation(body: MeditationCompleteBody, user: dict = Depends
     }
     doc = await _store_once(db.sessions, body, doc)
     await _bump_streak(user["id"], _happened_at(body))
+    await _save_points(user["id"])
     doc["created_at"] = iso(doc["created_at"])
     return doc
 
@@ -657,8 +664,8 @@ async def mantra_inc(body: MantraIncrementBody, user: dict = Depends(get_current
         "created_at": _happened_at(body),
     }
     await _store_once(db.mantras, body, doc)
-    total = await _mantra_total(user["id"])
-    return {"ok": True, "total": total}
+    pts = await _save_points(user["id"])
+    return {"ok": True, "total": pts["mantra_count"]}
 
 
 async def _mantra_total(user_id: str) -> int:
@@ -677,32 +684,59 @@ POINTS_PER_MED_HOUR = 50
 POINTS_PER_108_MALAS = 50  # 108 malas = 108 * 108 chants
 
 
+def _points(live_attended: int, minutes: int, chants: int) -> dict:
+    live_pts = live_attended * POINTS_PER_LIVE
+    med_pts = round(minutes * POINTS_PER_MED_HOUR / 60)
+    mantra_pts = round(chants * POINTS_PER_108_MALAS / (108 * 108))
+    return {
+        "total": int(live_pts + med_pts + mantra_pts),
+        "live_points": int(live_pts),
+        "meditation_points": int(med_pts),
+        "mantra_points": int(mantra_pts),
+        "live_attended": int(live_attended),
+        "total_minutes": int(minutes),
+        "mantra_count": int(chants),
+    }
+
+
 async def _compute_points(user_id: str) -> dict:
     """Compute total points and breakdown for a user."""
-    # Live attendances
     live_attended = await db.live_attend.count_documents({"user_id": user_id})
-    # Meditation minutes
     total_mins = 0
     async for row in db.sessions.aggregate([
         {"$match": {"user_id": user_id}},
         {"$group": {"_id": None, "m": {"$sum": "$duration_minutes"}}},
     ]):
         total_mins = int(row.get("m", 0))
-    # Mantra chants
-    mantra_total = await _mantra_total(user_id)
-    live_pts = live_attended * POINTS_PER_LIVE
-    med_pts = round(total_mins * POINTS_PER_MED_HOUR / 60)
-    mantra_pts = round(mantra_total * POINTS_PER_108_MALAS / (108 * 108))
-    total = live_pts + med_pts + mantra_pts
-    return {
-        "total": int(total),
-        "live_points": int(live_pts),
-        "meditation_points": int(med_pts),
-        "mantra_points": int(mantra_pts),
-        "live_attended": int(live_attended),
-        "total_minutes": int(total_mins),
-        "mantra_count": int(mantra_total),
-    }
+    return _points(live_attended, total_mins, await _mantra_total(user_id))
+
+
+async def _save_points(user_id: str) -> dict:
+    """Works out a person's points after a practice and keeps them with the person, for the leaderboard."""
+    pts = await _compute_points(user_id)
+    await db.users.update_one({"id": user_id}, {"$set": {"points": pts["total"], "points_minutes": pts["total_minutes"]}})
+    return pts
+
+
+async def _save_everyones_points():
+    """Once only: gives points to people who practised before points were kept with the person."""
+    done = {"_id": "points-kept-with-user"}
+    if await db.migrations.find_one(done):
+        return
+    totals: dict = {}  # user id -> [live, minutes, chants]
+    for i, (collection, amount) in enumerate((
+        (db.live_attend, 1), (db.sessions, "$duration_minutes"), (db.mantras, "$count"),
+    )):
+        async for row in collection.aggregate([{"$group": {"_id": "$user_id", "n": {"$sum": amount}}}]):
+            totals.setdefault(row["_id"], [0, 0, 0])[i] = int(row["n"])
+    for user_id, amounts in totals.items():
+        pts = _points(*amounts)
+        # Leaves out anyone whose points were saved meanwhile
+        await db.users.update_one(
+            {"id": user_id, "points": {"$exists": False}},
+            {"$set": {"points": pts["total"], "points_minutes": pts["total_minutes"]}},
+        )
+    await db.migrations.insert_one(done)
 
 
 # ------------ Stats & Rank ------------
@@ -711,6 +745,8 @@ async def stats_me(user: dict = Depends(get_current_user)):
     sessions = await db.sessions.count_documents({"user_id": user["id"]})
     pts = await _compute_points(user["id"])
     fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0})
+    if (fresh.get("points", 0), fresh.get("points_minutes", 0)) != (pts["total"], pts["total_minutes"]):
+        await _save_points(user["id"])
     return {
         "total_sessions": sessions,
         "total_minutes": pts["total_minutes"],
@@ -731,30 +767,24 @@ async def stats_me(user: dict = Depends(get_current_user)):
     }
 
 
+LEADERBOARD_SIZE = 50
+
+
 @api.get("/rank")
 async def rank(scope: str = "national", user: dict = Depends(get_current_user)):
-    # Gather all users who have any activity + include self
-    user_ids: set = set([user["id"]])
-    async for r in db.sessions.aggregate([{"$group": {"_id": "$user_id"}}]):
-        user_ids.add(r["_id"])
-    async for r in db.mantras.aggregate([{"$group": {"_id": "$user_id"}}]):
-        user_ids.add(r["_id"])
-    async for r in db.live_attend.aggregate([{"$group": {"_id": "$user_id"}}]):
-        user_ids.add(r["_id"])
+    """The people with the most points. Anyone who never practised has none and is left out, except the person asking."""
+    query: dict = {"points": {"$gte": 0}}
+    if scope == "circle":
+        query["id"] = user["id"]
+    # People who did not say where they are from are shown everywhere
+    for name, field in (("state", "state"), ("national", "nationality")):
+        if scope == name and user.get(field):
+            query[field] = {"$in": [user[field], None, ""]}
+    people = await db.users.find(query, {"_id": 0}).sort([("points", -1), ("id", 1)]).limit(LEADERBOARD_SIZE).to_list(LEADERBOARD_SIZE)
+    if len(people) < LEADERBOARD_SIZE and all(u["id"] != user["id"] for u in people):
+        people.append(user)
     rows = []
-    for uid in user_ids:
-        u = await db.users.find_one({"id": uid}, {"_id": 0})
-        if not u:
-            continue
-        # Scope filter
-        if scope == "circle" and u["id"] != user["id"]:
-            continue
-        if scope == "state" and u.get("state") and user.get("state") and u.get("state") != user.get("state"):
-            continue
-        if scope == "national" and u.get("nationality") and user.get("nationality"):
-            if u.get("nationality") != user.get("nationality"):
-                continue
-        pts = await _compute_points(uid)
+    for i, u in enumerate(people):
         hidden = bool(u.get("hide_name")) and u["id"] != user["id"]
         rows.append({
             "user_id": u["id"],
@@ -762,13 +792,11 @@ async def rank(scope: str = "national", user: dict = Depends(get_current_user)):
             "state": None if hidden else u.get("state"),
             "nationality": None if hidden else u.get("nationality"),
             "avatar": None if hidden else u.get("avatar"),
-            "points": pts["total"],
-            "mins": pts["total_minutes"],
+            "points": u.get("points", 0),
+            "mins": u.get("points_minutes", 0),
+            "rank": i + 1,
         })
-    rows.sort(key=lambda x: -x["points"])
-    for i, r in enumerate(rows[:50]):
-        r["rank"] = i + 1
-    return {"scope": scope, "leaderboard": rows[:50]}
+    return {"scope": scope, "leaderboard": rows}
 
 
 # ------------ Live Satsang & Yoga ------------
@@ -777,7 +805,8 @@ async def live_sessions(kind: Optional[str] = None):
     q = {}
     if kind:
         q["kind"] = kind
-    rows = await db.live_sessions.find(q, {"_id": 0}).sort("start_at", 1).to_list(50)
+    stored = await shared.get(f"live:{q}", lambda: db.live_sessions.find(q, {"_id": 0}).sort("start_at", 1).to_list(50))
+    rows = [dict(r) for r in stored]
     # The stored is_live flag is seed data; real status comes from the channel scrape.
     live_now = (await _scrape_aathman_live()).get("is_live_now", False)
     now = now_utc()
@@ -1022,15 +1051,14 @@ async def live_attend(body: LiveAttendBody, user: dict = Depends(get_current_use
         "created_at": now_utc(),
     }
     await db.live_attend.insert_one(doc.copy())
-    pts = await _compute_points(user["id"])
+    pts = await _save_points(user["id"])
     return {"ok": True, "awarded_points": POINTS_PER_LIVE, "points": pts["total"]}
 
 
 # ------------ Books ------------
 @api.get("/books")
 async def list_books():
-    rows = await db.books.find({}, {"_id": 0}).sort("order", 1).to_list(200)
-    return rows
+    return await shared.get("books", lambda: db.books.find({}, {"_id": 0}).sort("order", 1).to_list(200))
 
 
 @api.get("/books/{book_id}")
@@ -1132,6 +1160,7 @@ async def delete_account(body: Optional[DeleteAccountBody] = None, user: dict = 
             logger.warning("Account deleted without ending Sign in with Apple")
     for coll in (db.diary, db.moods, db.sessions, db.mantras, db.live_attend, db.orders, db.qa, db.push_devices):
         await coll.delete_many({"user_id": uid})
+    shared.forget("qa")
     if user.get("identifier"):
         await db.otps.delete_many({"identifier": user["identifier"]})
     await db.users.delete_one({"id": uid})
@@ -1152,6 +1181,10 @@ async def my_orders(user: dict = Depends(get_current_user)):
 # ------------ Guru content ------------
 @api.get("/guru/messages")
 async def guru_messages():
+    return await shared.get("guru", _load_guru_messages)
+
+
+async def _load_guru_messages():
     rows = await db.guru_messages.find({}, {"_id": 0}).sort("published_at", -1).to_list(50)
     for r in rows:
         if isinstance(r.get("published_at"), datetime):
@@ -1161,7 +1194,7 @@ async def guru_messages():
 
 @api.get("/guru/quote-today")
 async def quote_today():
-    quotes = await db.quotes.find({}, {"_id": 0}).to_list(200)
+    quotes = await shared.get("quotes", lambda: db.quotes.find({}, {"_id": 0}).to_list(200))
     if not quotes:
         return {"text": "Silence is the language of God.", "author": "Guruji Sundar"}
     idx = now_utc().timetuple().tm_yday % len(quotes)
@@ -1171,6 +1204,10 @@ async def quote_today():
 # ------------ Q&A ------------
 @api.get("/qa")
 async def list_qa():
+    return await shared.get("qa", _load_qa)
+
+
+async def _load_qa():
     # Public: never include who asked or which admin answered.
     fields = {"_id": 0, "id": 1, "question": 1, "answer": 1, "created_at": 1}
     rows = await db.qa.find({"answer": {"$ne": None}}, fields).sort("created_at", -1).to_list(100)
@@ -1202,15 +1239,13 @@ async def sleep_content(kind: Optional[str] = None):
     q = {}
     if kind:
         q["kind"] = kind
-    rows = await db.sleep_content.find(q, {"_id": 0}).to_list(100)
-    return rows
+    return await shared.get(f"sleep:{q}", lambda: db.sleep_content.find(q, {"_id": 0}).to_list(100))
 
 
 # ------------ Music ------------
 @api.get("/music")
 async def list_music():
-    rows = await db.music.find({}, {"_id": 0}).sort("order", 1).to_list(50)
-    return rows
+    return await shared.get("music", lambda: db.music.find({}, {"_id": 0}).sort("order", 1).to_list(50))
 
 
 # ------------ Community (Aathman Awareness Centre) ------------
@@ -1370,6 +1405,7 @@ async def admin_qa_reply(qa_id: str, body: QaReplyBody, admin: dict = Depends(re
     if not entry:
         raise HTTPException(404, "Question not found")
     await db.qa.update_one({"id": qa_id}, {"$set": {"answer": body.answer, "answered_at": now_utc(), "answered_by": admin.get("email")}})
+    shared.forget("qa")
     # Push the seeker who asked
     try:
         recipients = [entry["user_id"]] if entry.get("user_id") and entry["user_id"] != "seed" else []
@@ -1402,13 +1438,20 @@ async def admin_publish_guru(body: GuruMessageBody, admin: dict = Depends(requir
         "published_at": now_utc(),
     }
     await db.guru_messages.insert_one(doc.copy())
-    sent = 0
+    shared.forget("guru")
+    # Reaching many phones takes minutes, so it goes on after the reply. None means it is still going on.
+    push = _asyncio.create_task(send_push(
+        title=f"Message from Guruji: {body.title}",
+        message=(body.body or "")[:140],
+        action_url="/guru-messages",
+    ))
+    _running.add(push)
+    push.add_done_callback(_running.discard)
+    sent: Optional[int] = 0
     try:
-        sent = await send_push(
-            title=f"Message from Guruji: {body.title}",
-            message=(body.body or "")[:140],
-            action_url="/guru-messages",
-        )
+        sent = await _asyncio.wait_for(_asyncio.shield(push), PUSH_REPLY_WITHIN)
+    except _asyncio.TimeoutError:
+        sent = None
     except Exception as e:
         logger.warning(f"Push broadcast failed: {e}")
     doc["published_at"] = iso(doc["published_at"])
@@ -1450,6 +1493,11 @@ async def unregister_push(body: PushDeviceBody, user: dict = Depends(get_current
     return {"ok": True}
 
 
+PUSH_BATCH = 500
+PUSH_REPLY_WITHIN = 20.0  # seconds
+_running: set = set()  # keeps notifications that are still being sent from being dropped
+
+
 async def send_push(title: str, message: str, action_url: str, user_ids: Optional[list] = None) -> int:
     """Notify the phones of the given users, or everyone if user_ids is None. Returns how many were sent."""
     total = 0
@@ -1461,14 +1509,15 @@ async def send_push(title: str, message: str, action_url: str, user_ids: Optiona
         if not sender.enabled:
             logger.info(f"[PREVIEW] would push to {len(tokens)} {kind} phones: {title}")
             continue
-        try:
-            sent, gone = await sender.send(tokens, title, message, action_url)
-        except Exception as e:  # trouble with one service must not stop the other
-            logger.warning(f"Push ({kind}) failed: {type(e).__name__}")
-            continue
-        total += sent
-        if gone:
-            await db.push_devices.delete_many({"token": {"$in": gone}})
+        for i in range(0, len(tokens), PUSH_BATCH):
+            try:
+                sent, gone = await sender.send(tokens[i:i + PUSH_BATCH], title, message, action_url)
+            except Exception as e:  # trouble with one service must not stop the other
+                logger.warning(f"Push ({kind}) failed: {type(e).__name__}")
+                break
+            total += sent
+            if gone:
+                await db.push_devices.delete_many({"token": {"$in": gone}})
     return total
 
 
@@ -1656,6 +1705,37 @@ async def seed_data():
         ])
 
 
+# Every search the app makes often. Without these the database reads through everyone's records each time.
+INDEXES = {
+    "users": [
+        [("id", 1)], [("email", 1)], [("identifier", 1)],
+        [("created_at", -1), ("id", 1)],
+        [("points", -1), ("id", 1)],
+        [("state", 1), ("points", -1), ("id", 1)],
+        [("nationality", 1), ("points", -1), ("id", 1)],
+    ],
+    "diary": [[("user_id", 1), ("created_at", -1)]],
+    "moods": [[("user_id", 1), ("created_at", -1)]],
+    # With the amount in the index, totals are added up without opening the records
+    "sessions": [[("user_id", 1), ("duration_minutes", 1)]],
+    "mantras": [[("user_id", 1), ("count", 1)]],
+    "live_attend": [[("user_id", 1), ("session_id", 1)]],
+    "orders": [[("user_id", 1), ("created_at", -1)]],
+    "qa": [[("user_id", 1)], [("created_at", -1), ("id", 1)]],
+    "push_devices": [[("user_id", 1)], [("kind", 1)]],
+    "otps": [[("identifier", 1)]],
+}
+
+
+async def create_indexes():
+    for collection, indexes in INDEXES.items():
+        for keys in indexes:
+            try:
+                await db[collection].create_index(keys)
+            except Exception as e:  # slower, but still works without it
+                logger.error(f"Index on {collection} failed: {type(e).__name__}")
+
+
 @app.on_event("startup")
 async def on_startup():
     # Migration: replace the old placeholder meditation music with the 4 uploaded MP3s.
@@ -1672,7 +1752,8 @@ async def on_startup():
     ]}) > 0:
         await db.music.delete_many({})
     await db.push_devices.create_index("token", unique=True)
-    await db.push_devices.create_index("user_id")
+    await create_indexes()
+    await _save_everyones_points()
     await seed_data()
     # Migration: force-update Guruji-related covers to the new uploaded image
     await db.guru_messages.update_many({"author": "Guruji Sundar"}, {"$set": {"cover": GURUJI_IMAGE}})
